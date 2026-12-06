@@ -34,8 +34,15 @@
 
         // Initialize Firebase
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'cari-uang-yuk-v2';
+        
+        // PENTING: Jika di-deploy ke Vercel, masukkan konfigurasi Firebase Anda di bawah ini!
         const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
-            projectId: "dummy-project", apiKey: "dummy-key", authDomain: "dummy-domain"
+            apiKey: "MASUKKAN_API_KEY_ANDA_DISINI",
+            authDomain: "MASUKKAN_AUTH_DOMAIN_ANDA.firebaseapp.com",
+            projectId: "MASUKKAN_PROJECT_ID_ANDA",
+            storageBucket: "MASUKKAN_PROJECT_ID_ANDA.firebasestorage.app",
+            messagingSenderId: "MASUKKAN_SENDER_ID_ANDA",
+            appId: "MASUKKAN_APP_ID_ANDA"
         };
 
         const app = initializeApp(firebaseConfig);
@@ -89,7 +96,10 @@
                 await initializeDefaultData();
                 startListeners();
                 render();
-            } catch (error) { console.error(error); showToast("Gagal memuat aplikasi", "error"); }
+            } catch (error) { 
+                console.error("Firebase Init Error:", error); 
+                showToast("Gagal memuat: " + (error.message || "Periksa API Key Firebase Anda"), "error"); 
+            }
         }
 
         async function initializeDefaultData() {
