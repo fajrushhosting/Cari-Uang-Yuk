@@ -27,6 +27,15 @@
     <div id="app" class="max-w-md mx-auto bg-white min-h-screen relative shadow-2xl overflow-hidden flex flex-col"></div>
     <div id="toast-container" class="fixed bottom-20 left-1/2 transform -translate-x-1/2 z-50 flex flex-col gap-2 w-full max-w-sm px-4 pointer-events-none"></div>
 
+    <!-- Modal Perbesar Foto (Lightbox) -->
+    <div id="imagePreviewModal" onclick="window.closeImageModal()" class="fixed inset-0 bg-black/90 z-50 hidden flex-col items-center justify-center p-4 backdrop-blur-sm">
+        <button type="button" onclick="window.closeImageModal()" class="absolute top-5 right-5 bg-white/20 hover:bg-white/30 text-white w-10 h-10 rounded-full flex items-center justify-center text-lg font-bold transition">
+            <i class="fa-solid fa-xmark"></i>
+        </button>
+        <img id="previewModalImg" src="" onclick="event.stopPropagation()" class="max-w-full max-h-[82vh] object-contain rounded-2xl shadow-2xl border border-white/10" alt="Perbesar Foto">
+        <p id="previewModalCaption" class="text-white text-xs font-bold mt-3 bg-white/10 px-4 py-1.5 rounded-full"></p>
+    </div>
+
     <!-- Integrasi Supabase via CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     
@@ -760,8 +769,11 @@
                         </div>
                     </div>
                     ${sub.proof_url ? `
-                        <div class="bg-gray-50 p-2 rounded-lg border">
-                            <p class="text-[10px] font-bold text-gray-500 mb-1">Bukti Unggahan Pengguna:</p>
+                        <div class="bg-gray-50 p-2 rounded-lg border relative group cursor-pointer" onclick="window.openImageModal(this.querySelector('img').src, 'Bukti Tugas - ${sub.username || 'User'}')">
+                            <div class="flex justify-between items-center mb-1">
+                                <p class="text-[10px] font-bold text-gray-500">Bukti Unggahan Pengguna:</p>
+                                <span class="text-[10px] text-blue-600 font-bold"><i class="fa-solid fa-magnifying-glass-plus mr-0.5"></i> Perbesar</span>
+                            </div>
                             <img src="${sub.proof_url}" class="w-full max-h-64 object-contain rounded border bg-white" alt="Bukti Tugas">
                         </div>
                     ` : '<p class="text-[11px] text-gray-400 italic">Pengguna belum mengunggah bukti foto.</p>'}
@@ -783,20 +795,28 @@
         function renderAdminVerification() {
             const pendingUsers = usersData.filter(u => u.verification_status === 'Pending');
             const listHtml = pendingUsers.map(u => `
-                <div class="bg-white p-4 rounded-xl shadow-sm border mb-3 flex flex-col space-y-2">
+                <div class="bg-white p-4 rounded-xl shadow-sm border mb-3 flex flex-col space-y-2.5">
                     <div class="flex justify-between items-center">
                         <p class="font-bold text-sm text-gray-850">Username: ${u.username}</p>
-                        <span class="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded font-bold">Usia: ${u.age || '-'} Thn</span>
+                        <span class="text-xs bg-amber-100 text-amber-700 px-2.5 py-0.5 rounded-full font-bold">Usia: ${u.age || '-'} Thn</span>
                     </div>
-                    ${u.selfie_url ? `<img src="${u.selfie_url}" class="w-full h-48 object-cover rounded-lg border" alt="Selfie">` : '<p class="text-xs text-gray-400">Tidak ada foto</p>'}
+                    ${u.selfie_url ? `
+                        <div class="relative group cursor-pointer rounded-xl overflow-hidden border border-gray-200 bg-gray-100" onclick="window.openImageModal(this.querySelector('img').src, 'Verifikasi ID: ${u.username} (Usia ${u.age || '-'} Thn)')">
+                            <img src="${u.selfie_url}" class="w-full max-h-72 object-contain mx-auto" alt="Selfie Verifikasi">
+                            <div class="bg-black/65 text-white text-[11px] font-bold py-1.5 px-3 text-center flex items-center justify-center space-x-1.5">
+                                <i class="fa-solid fa-magnifying-glass-plus"></i>
+                                <span>Ketuk Foto untuk Memperbesar</span>
+                            </div>
+                        </div>
+                    ` : '<p class="text-xs text-gray-400 italic py-2">Tidak ada foto terlampir</p>'}
                     <div class="flex space-x-2 pt-1">
-                        <button onclick="window.verifyUser('${u.id}', 'Verified')" class="flex-1 bg-green-600 text-white py-2 rounded-lg text-xs font-bold shadow">Setujui</button>
-                        <button onclick="window.verifyUser('${u.id}', 'Rejected')" class="flex-1 bg-red-600 text-white py-2 rounded-lg text-xs font-bold shadow">Tolak</button>
+                        <button onclick="window.verifyUser('${u.id}', 'Verified')" class="flex-1 bg-green-600 hover:bg-green-700 text-white py-2.5 rounded-xl text-xs font-bold shadow">Setujui Verifikasi</button>
+                        <button onclick="window.verifyUser('${u.id}', 'Rejected')" class="flex-1 bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-xl text-xs font-bold shadow">Tolak</button>
                     </div>
                 </div>`).join('');
 
             return `
-                <h2 class="font-bold text-gray-800 mb-3 text-sm">Daftar Pending Verifikasi Identitas</h2>
+                <h2 class="font-bold text-gray-800 mb-3 text-sm">Daftar Pending Verifikasi Identitas (${pendingUsers.length})</h2>
                 <div class="space-y-3">${listHtml || '<p class="text-sm text-gray-500 text-center py-6 bg-white rounded border">Tidak ada antrean verifikasi.</p>'}</div>`;
         }
 
@@ -986,11 +1006,25 @@
             }
         };
 
-        window.cycleSort = () => {
-            const modes = ['Terbaru', 'Reward Tertinggi', 'Reward Terendah'];
-            const nextIdx = (modes.indexOf(uiState.sortMode) + 1) % modes.length;
-            uiState.sortMode = modes[nextIdx];
-            render();
+        window.openImageModal = (src, caption = '') => {
+            const modal = document.getElementById('imagePreviewModal');
+            const img = document.getElementById('previewModalImg');
+            const cap = document.getElementById('previewModalCaption');
+            if (!modal || !img) return;
+            img.src = src;
+            if (cap) {
+                cap.innerText = caption;
+                cap.style.display = caption ? 'block' : 'none';
+            }
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        };
+
+        window.closeImageModal = () => {
+            const modal = document.getElementById('imagePreviewModal');
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
         };
 
         window.markAllNotificationsRead = async () => {
