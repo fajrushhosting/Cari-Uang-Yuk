@@ -62,6 +62,31 @@
 
         async function initApp() {
             await refreshData();
+            
+            // Cek apakah ada sesi pengguna tersimpan di localStorage agar tidak logout saat refresh
+            const savedUser = localStorage.getItem('cari_uang_yuk_user');
+            if (savedUser) {
+                try {
+                    const parsedUser = JSON.parse(savedUser);
+                    if (parsedUser.role === 'admin') {
+                        currentUser = parsedUser;
+                        currentView = 'admin';
+                    } else {
+                        const freshUser = usersData.find(u => u.id === parsedUser.id);
+                        if (freshUser) {
+                            currentUser = {
+                                id: freshUser.id, username: freshUser.username, role: freshUser.role || 'user',
+                                balance: Number(freshUser.balance) || 0, withdraw_method: freshUser.withdraw_method,
+                                withdraw_account: freshUser.withdraw_account, verification_status: freshUser.verification_status || 'Unverified'
+                            };
+                            await loadCompletedMissions();
+                            currentView = 'home';
+                        }
+                    }
+                } catch(e) {
+                    console.error("Session restore error:", e);
+                }
+            }
             render();
         }
 
@@ -722,7 +747,13 @@
             }
         };
 
-        window.logout = () => { currentUser = null; currentView = 'login'; render(); showToast('Berhasil keluar', 'success'); };
+        window.logout = () => { 
+            currentUser = null; 
+            currentView = 'login'; 
+            localStorage.removeItem('cari_uang_yuk_user');
+            render(); 
+            showToast('Berhasil keluar', 'success'); 
+        };
 
         window.claimMissionHandler = async (missionId) => {
             if(!currentUser) return;
@@ -819,6 +850,7 @@
 
                 if(u === 'fajrush' && p === 'fajrush2007') {
                     currentUser = { username: 'fajrush', role: 'admin', balance: 0 };
+                    localStorage.setItem('cari_uang_yuk_user', JSON.stringify(currentUser));
                     navigate('admin');
                     showToast('Selamat datang Admin Fajrush!', 'success');
                     return;
@@ -835,6 +867,8 @@
                         balance: Number(data.balance) || 0, withdraw_method: data.withdraw_method,
                         withdraw_account: data.withdraw_account, verification_status: data.verification_status || 'Unverified'
                     };
+                    localStorage.setItem('cari_uang_yuk_user', JSON.stringify(currentUser));
+                    await loadCompletedMissions();
                     navigate('home');
                     showToast('Login berhasil!', 'success');
                 } catch(err) {
