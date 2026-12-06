@@ -44,67 +44,73 @@
         let usersData = [];
         let categoriesData = [];
         let activitiesData = [];
+        let notificationsData = [];
         let completedMissions = {}; 
         let editMissionId = null;
 
-        // UI State for CariCuan Filters
         let uiState = {
-            filterStatus: 'Tersedia', // 'Tersedia' | 'Diambil'
+            filterStatus: 'tersedia',
             filterCategory: 'Semua',
-            sortType: 'newest' // 'newest' | 'highest' | 'lowest'
+            sortMode: 'Terbaru'
         };
 
         const appDiv = document.getElementById('app');
-        const toastContainer = document.getElementById('toast-container');
 
-        const formatRupiah = (angka) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(angka);
+        function formatRupiah(num) {
+            return 'Rp ' + Number(num || 0).toLocaleString('id-ID');
+        }
 
-        const showToast = (message, type = 'info') => {
-            const toast = document.createElement('div');
-            const bgClass = type === 'error' ? 'bg-red-500' : (type === 'success' ? 'bg-green-500' : 'bg-gray-800');
-            toast.className = `${bgClass} text-white px-4 py-3 rounded-lg shadow-lg text-sm font-medium flex items-center justify-between pointer-events-auto toast-enter`;
-            toast.innerHTML = `<span>${message}</span><button class="ml-4 hover:text-gray-200" onclick="this.parentElement.remove()"><i class="fas fa-times"></i></button>`;
-            toastContainer.appendChild(toast);
-            requestAnimationFrame(() => { toast.classList.remove('toast-enter'); toast.classList.add('toast-enter-active'); });
-            setTimeout(() => {
-                toast.classList.remove('toast-enter-active'); toast.classList.add('toast-exit-active');
-                setTimeout(() => toast.remove(), 300);
-            }, 3000);
-        };
+        async function initApp() {
+            await refreshData();
+            render();
+        }
 
-        // Fetch All Data from Supabase
+        async function loadCompletedMissions() {
+            if (!currentUser) return;
+            try {
+                const { data, error } = await _supabase.from('completed_missions').select('mission_id').eq('user_id', currentUser.id);
+                if (error) throw error;
+                completedMissions = {};
+                (data || []).forEach(item => {
+                    completedMissions[item.mission_id] = true;
+                });
+            } catch (err) {
+                console.error("Error loading completed missions:", err);
+            }
+        }
+
         async function refreshData() {
             try {
-                const [mRes, cRes, wRes, uRes, aRes] = await Promise.all([
+                const [mRes, cRes, wRes, uRes, aRes, nRes] = await Promise.all([
                     _supabase.from('missions').select('*').order('created_at', { ascending: false }),
                     _supabase.from('categories').select('*').order('created_at', { ascending: true }),
                     _supabase.from('withdrawals').select('*').order('created_at', { ascending: false }),
                     _supabase.from('users').select('*').order('created_at', { ascending: false }),
-                    _supabase.from('activities').select('*').order('created_at', { ascending: false })
+                    _supabase.from('activities').select('*').order('created_at', { ascending: false }),
+                    _supabase.from('notifications').select('*').order('created_at', { ascending: false })
                 ]);
 
-                // Mapping Supabase snake_case to app's camelCase format
-                usersData = (uRes.data || []).map(u => ({
-                    id: u.id, username: u.username, password: u.password, googleUid: u.google_uid,
-                    role: u.role, balance: u.balance, age: u.age, selfieData: u.selfie_url,
-                    withdrawData: u.withdraw_method ? { method: u.withdraw_method, account: u.withdraw_account } : null,
-                    verificationStatus: u.verification_status, createdAt: u.created_at
-                }));
-                
                 missionsData = (mRes.data || []).map(m => ({
-                    id: m.id, title: m.title, description: m.description, reward: m.reward, duration: m.duration,
-                    category: m.category, icon: m.icon, bg: m.bg, createdAt: m.created_at
+                    id: m.id, title: m.title || '', description: m.description || '', reward: Number(m.reward) || 0,
+                    duration: m.duration || '5 menit', category: m.category || 'Registrasi', icon: m.icon || 'fa-solid fa-gift text-blue-500', bg: m.bg || 'bg-blue-100'
                 }));
 
-                categoriesData = cRes.data || [];
-                
+                categoriesData = (cRes.data || []).map(c => ({ id: c.id, name: c.name || '' }));
                 withdrawalsData = (wRes.data || []).map(w => ({
-                    id: w.id, userId: w.user_id, username: w.username, amount: w.amount, 
-                    method: w.method, account: w.account, status: w.status, timestamp: w.created_at
+                    id: w.id, user_id: w.user_id, username: w.username || '', amount: Number(w.amount) || 0,
+                    method: w.method || '', account: w.account || '', status: w.status || 'Menunggu', created_at: w.created_at
                 }));
-                
+                usersData = (uRes.data || []).map(u => ({
+                    id: u.id, username: u.username || '', role: u.role || 'user', balance: Number(u.balance) || 0,
+                    withdraw_method: u.withdraw_method, withdraw_account: u.withdraw_account,
+                    verification_status: u.verification_status || 'Unverified', age: u.age, selfie_url: u.selfie_url
+                }));
                 activitiesData = (aRes.data || []).map(a => ({
-                    id: a.id, username: a.username, reward: a.reward, timestamp: a.created_at
+                    id: a.id, username: a.username || '', reward: Number(a.reward) || 0, timestamp: a.created_at
+                }));
+
+                notificationsData = (nRes.data || []).map(n => ({
+                    id: n.id, title: n.title || '', message: n.message || '', readBy: n.read_by || [], createdAt: n.created_at
                 }));
 
                 if (currentUser) {
@@ -117,152 +123,47 @@
             }
         }
 
-        async function loadCompletedMissions() {
-            if (!currentUser) return;
-            const { data } = await _supabase.from('completed_missions').select('mission_id').eq('user_id', currentUser.id);
-            completedMissions = {};
-            if (data) {
-                data.forEach(row => completedMissions[row.mission_id] = true);
-            }
-        }
-
-        async function initApp() {
-            try {
-                await refreshData();
-                
-                // Initialize Default Admin if not exists
-                if (!usersData.find(u => u.role === 'admin')) {
-                    await _supabase.from('users').insert({
-                        username: 'fajrush', password: 'fajrush2007', role: 'admin', verification_status: 'Verified'
-                    });
-                    await refreshData();
-                }
-
-                // Initialize Default Categories if empty
-                if (categoriesData.length === 0) {
-                    const defaults = ['Registrasi', 'Review', 'Download', 'Pinjaman', 'Game', 'Survey'].map(name => ({name}));
-                    await _supabase.from('categories').insert(defaults);
-                    await refreshData();
-                }
-                
-                // Set Up Supabase Realtime Refresh Interval
-                // (Since we are using simple JS without complex socket logic, we poll data on actions, but this helps background updates)
-                setInterval(() => { if(['caricuan', 'home', 'admin-missions'].includes(currentView)) refreshData(); }, 15000);
-            } catch (error) { 
-                console.error("Supabase Init Error:", error); 
-                showToast("Gagal memuat database Supabase", "error"); 
-            }
-        }
-
-        async function login(username, password) {
-            const user = usersData.find(u => u.username === username && u.password === password);
-            if (user) {
-                currentUser = user;
-                await loadCompletedMissions();
-                currentView = user.role === 'admin' ? 'admin' : 'home';
-                showToast(`Selamat datang, ${username}!`, 'success');
-                render();
-            } else showToast('Username atau password salah', 'error');
-        }
-
-        async function register(username, password) {
-            if (username.length < 7) return showToast('Username minimal 7 karakter', 'error');
-            if (password.length < 7) return showToast('Password minimal 7 karakter', 'error');
-            
-            const numCount = (password.match(/\d/g) || []).length;
-            if (numCount < 4) return showToast('Password harus mengandung minimal 4 angka', 'error');
-
-            if (usersData.find(u => u.username === username)) return showToast('Username sudah terdaftar', 'error');
-            try {
-                const { error } = await _supabase.from('users').insert({
-                    username, password, role: 'user', balance: 0, verification_status: 'Unverified'
-                });
-                
-                if (error) throw error;
-                
-                await refreshData();
-                currentUser = usersData.find(u => u.username === username);
-                await loadCompletedMissions();
-                currentView = 'home';
-                showToast('Pendaftaran berhasil!', 'success');
-                render();
-            } catch (e) { showToast('Gagal mendaftar', 'error'); }
-        }
-
-        window.logout = () => { currentUser = null; currentView = 'login'; render(); };
-
-        async function claimMission(mission) {
-            if (!currentUser || currentUser.role !== 'user') return;
-            if (currentUser.verificationStatus !== 'Verified') {
-                return showToast('Verifikasi data diri Anda di menu Profil untuk mengerjakan misi', 'error');
-            }
-            if (completedMissions[mission.id]) return showToast('Misi sudah dikerjakan', 'error');
-
-            try {
-                const newBalance = (currentUser.balance || 0) + parseInt(mission.reward);
-                
-                await _supabase.from('completed_missions').insert({ user_id: currentUser.id, mission_id: mission.id });
-                await _supabase.from('users').update({ balance: newBalance }).eq('id', currentUser.id);
-                await _supabase.from('activities').insert({ username: currentUser.username, reward: mission.reward });
-                
-                showToast(`Berhasil menyelesaikan misi! +${formatRupiah(mission.reward)}`, 'success');
-                await refreshData();
-            } catch (e) { showToast('Gagal klaim misi', 'error'); }
-        }
-
-        async function requestWithdrawal(amount, method, account) {
-            if (amount < 20000) return showToast('Minimal penarikan Rp 20.000', 'error');
-            if (currentUser.balance < amount) return showToast('Saldo tidak mencukupi', 'error');
-            if (!method || !account) return showToast('Harap lengkapi data penarikan', 'error');
-
-            try {
-                let updatePayload = { balance: currentUser.balance - amount };
-                if (!currentUser.withdrawData) {
-                    updatePayload.withdraw_method = method;
-                    updatePayload.withdraw_account = account;
-                } else {
-                    method = currentUser.withdrawData.method;
-                    account = currentUser.withdrawData.account;
-                }
-
-                await _supabase.from('users').update(updatePayload).eq('id', currentUser.id);
-                await _supabase.from('withdrawals').insert({
-                    user_id: currentUser.id, username: currentUser.username, amount, method, account, status: 'Menunggu'
-                });
-
-                showToast('Permintaan penarikan berhasil dibuat', 'success');
-                currentView = 'caricuan';
-                await refreshData();
-            } catch (e) { showToast('Terjadi kesalahan', 'error'); }
-        }
-
-        window.togglePassword = (inputId) => {
-            const input = document.getElementById(inputId), icon = document.getElementById(inputId + '-icon');
-            if (input.type === "password") { input.type = "text"; icon.className = "fa-regular fa-eye-slash"; } 
-            else { input.type = "password"; icon.className = "fa-regular fa-eye"; }
-        };
-
         window.navigate = (view) => { currentView = view; render(); };
         window.setFilterStatus = (status) => { uiState.filterStatus = status; render(); };
         window.setFilterCategory = (cat) => { uiState.filterCategory = cat; render(); };
+        
+        window.markAllNotificationsRead = async () => {
+            if (!currentUser) return;
+            try {
+                for (let n of notificationsData) {
+                    let readers = n.readBy || [];
+                    if (!readers.includes(currentUser.id)) {
+                        readers.push(currentUser.id);
+                        await _supabase.from('notifications').update({ read_by: readers }).eq('id', n.id);
+                    }
+                }
+                showToast('Semua notifikasi telah dibaca', 'success');
+                await refreshData();
+            } catch (e) {
+                showToast('Gagal menandai notifikasi', 'error');
+            }
+        };
+
         window.cycleSort = () => {
-            const sorts = ['newest', 'highest', 'lowest'];
-            uiState.sortType = sorts[(sorts.indexOf(uiState.sortType) + 1) % sorts.length];
+            const modes = ['Terbaru', 'Reward Tertinggi', 'Reward Terendah'];
+            let idx = modes.indexOf(uiState.sortMode);
+            uiState.sortMode = modes[(idx + 1) % modes.length];
             render();
         };
 
-        window.loginWithGoogle = async () => {
-            try {
-                const { data, error } = await _supabase.auth.signInWithOAuth({
-                    provider: 'google'
-                });
-                if (error) throw error;
-                // Supabase akan melakukan redirect ke halaman login Google.
-                // Jika Anda menjalankan ini di Vercel, pastikan Anda telah mengatur Google Provider di Dashboard Supabase.
-            } catch (error) {
-                showToast('Gagal memuat Google Login. Pastikan Auth Provider aktif di Supabase.', 'error');
-            }
-        };
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            if(!container) return;
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto flex items-center justify-between p-3 rounded-xl shadow-lg text-white text-xs font-semibold ${type === 'success' ? 'bg-green-600' : 'bg-red-600'} toast-enter`;
+            toast.innerHTML = `<span>${message}</span>`;
+            container.appendChild(toast);
+            setTimeout(() => toast.classList.replace('toast-enter', 'toast-enter-active'), 10);
+            setTimeout(() => {
+                toast.classList.replace('toast-enter-active', 'toast-exit');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
 
         function render() {
             appDiv.innerHTML = ''; let content = '';
@@ -270,6 +171,7 @@
                 case 'login': content = renderLogin(); break;
                 case 'register': content = renderRegister(); break;
                 case 'home': content = renderHome(); break;
+                case 'notifications': content = renderNotifications(); break;
                 case 'caricuan': content = renderCariCuan(); break;
                 case 'withdraw': content = renderWithdraw(); break;
                 case 'profile': content = renderProfile(); break;
@@ -278,105 +180,64 @@
                 case 'admin-categories':
                 case 'admin-withdrawals': 
                 case 'admin-users':
-                case 'admin-verification': content = renderAdminLayout(currentView); break;
+                case 'admin-verification':
+                case 'admin-notifications': content = renderAdminLayout(currentView); break;
                 default: content = renderLogin();
             }
             appDiv.innerHTML = content;
             attachEventListeners();
         }
 
-        // === Views (Sama dengan sebelumnya) ===
         function renderLogin() {
             return `
-                <div class="flex flex-col h-full items-center justify-center p-6 bg-gradient-to-b from-blue-50 to-white relative overflow-hidden">
-                    <div class="absolute top-[-10%] left-[-10%] w-64 h-64 bg-blue-200 rounded-full mix-blend-multiply filter blur-3xl opacity-50"></div>
-                    <div class="w-full max-w-sm bg-white p-8 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.08)] space-y-6 relative z-10 border border-gray-50">
-                        <div class="text-center">
-                            <div class="mx-auto w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg mb-4 transform rotate-3"><i class="fa-regular fa-lightbulb text-3xl text-white transform -rotate-3"></i></div>
-                            <h1 class="text-2xl font-bold text-gray-800">Selamat Datang</h1>
-                        </div>
-                        <form id="loginForm" class="space-y-5">
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-600 uppercase mb-1.5">Username</label>
-                                <div class="relative">
-                                    <div class="absolute inset-y-0 left-0 pl-4 flex items-center"><i class="fa-regular fa-user text-gray-400"></i></div>
-                                    <input type="text" id="logUsername" class="w-full pl-11 pr-4 py-3 bg-gray-50 border rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" required>
-                                </div>
-                            </div>
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-600 uppercase mb-1.5">Password</label>
-                                <div class="relative">
-                                    <div class="absolute inset-y-0 left-0 pl-4 flex items-center"><i class="fa-solid fa-lock text-gray-400"></i></div>
-                                    <input type="password" id="logPassword" class="w-full pl-11 pr-10 py-3 bg-gray-50 border rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" required>
-                                    <button type="button" onclick="togglePassword('logPassword')" class="absolute inset-y-0 right-0 pr-4 flex items-center text-gray-400"><i id="logPassword-icon" class="fa-regular fa-eye"></i></button>
-                                </div>
-                            </div>
-                            <button type="submit" class="w-full py-3.5 px-4 rounded-xl shadow-md text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 transition-all">MASUK</button>
-                        </form>
-
-                        <div class="relative">
-                            <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-gray-200"></div></div>
-                            <div class="relative flex justify-center text-sm"><span class="px-2 bg-white text-gray-400 text-xs font-bold">ATAU</span></div>
-                        </div>
-                        <button type="button" onclick="window.loginWithGoogle()" class="w-full py-3 px-4 rounded-xl shadow-sm border border-gray-200 text-sm font-bold text-gray-700 bg-white hover:bg-gray-50 flex items-center justify-center transition-all mt-4">
-                            <img src="https://www.svgrepo.com/show/475656/google-color.svg" class="w-5 h-5 mr-2" alt="Google">
-                            Lanjutkan dengan Google
-                        </button>
-
-                        <p class="text-sm text-center text-gray-600 mt-6">Belum punya akun? <a href="#" onclick="navigate('register')" class="font-bold text-blue-600 hover:underline">Daftar</a></p>
+                <div class="flex flex-col justify-center min-h-screen px-6 bg-gradient-to-br from-blue-600 to-blue-800 text-white">
+                    <div class="text-center mb-8">
+                        <div class="w-20 h-20 bg-white/10 backdrop-blur-md rounded-3xl mx-auto flex items-center justify-center text-4xl mb-4 shadow-xl"><i class="fa-regular fa-lightbulb"></i></div>
+                        <h1 class="text-3xl font-black">Cari Uang Yuk</h1>
+                        <p class="text-xs text-blue-200 mt-1">Ubah waktu luangmu jadi cuan setiap hari!</p>
                     </div>
+                    <form id="loginForm" class="bg-white text-gray-800 p-6 rounded-3xl shadow-2xl space-y-4">
+                        <h2 class="text-lg font-bold text-gray-800 mb-2">Masuk Akun</h2>
+                        <div>
+                            <label class="text-xs font-bold text-gray-600 mb-1 block">Username</label>
+                            <input type="text" id="lUsername" class="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-blue-500 bg-gray-50" placeholder="Masukkan username" required>
+                        </div>
+                        <div>
+                            <label class="text-xs font-bold text-gray-600 mb-1 block">Password</label>
+                            <div class="relative">
+                                <input type="password" id="lPassword" class="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-blue-500 bg-gray-50 pr-10" placeholder="Masukkan password" required>
+                                <button type="button" onclick="togglePassword('lPassword', this)" class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"><i class="fa-regular fa-eye"></i></button>
+                            </div>
+                        </div>
+                        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl font-bold text-sm shadow-lg transition duration-200 mt-2">Masuk</button>
+                        <p class="text-center text-xs text-gray-500 mt-4">Belum punya akun? <button type="button" onclick="navigate('register')" class="text-blue-600 font-bold hover:underline">Daftar</button></p>
+                    </form>
                 </div>`;
         }
 
         function renderRegister() {
             return `
-                <div class="flex flex-col h-full items-center justify-center p-6 bg-gradient-to-b from-blue-50 to-white relative overflow-hidden">
-                    <div class="w-full max-w-sm bg-white p-8 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.08)] space-y-6 relative z-10 border border-gray-50">
-                        <div class="text-center">
-                            <div class="mx-auto w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg mb-4 transform rotate-3"><i class="fa-regular fa-id-card text-3xl text-white transform -rotate-3"></i></div>
-                            <h1 class="text-2xl font-bold text-gray-800">Daftar Akun</h1>
-                        </div>
-                        <form id="registerForm" class="space-y-5">
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-600 uppercase mb-1.5">Username</label>
-                                <div class="relative">
-                                    <div class="absolute inset-y-0 left-0 pl-4 flex items-center"><i class="fa-regular fa-user text-gray-400"></i></div>
-                                    <input type="text" id="regUsername" placeholder="Min. 7 karakter" class="w-full pl-11 pr-4 py-3 bg-gray-50 border rounded-xl text-sm focus:ring-2 outline-none" required>
-                                </div>
-                            </div>
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-600 uppercase mb-1.5">Password</label>
-                                <div class="relative">
-                                    <div class="absolute inset-y-0 left-0 pl-4 flex items-center"><i class="fa-solid fa-lock text-gray-400"></i></div>
-                                    <input type="password" id="regPassword" placeholder="Min. 7 karakter & 4 angka" class="w-full pl-11 pr-10 py-3 bg-gray-50 border rounded-xl text-sm focus:ring-2 outline-none" required>
-                                    <button type="button" onclick="togglePassword('regPassword')" class="absolute inset-y-0 right-0 pr-4 flex items-center text-gray-400"><i id="regPassword-icon" class="fa-regular fa-eye"></i></button>
-                                </div>
-                            </div>
-                            <button type="submit" class="w-full py-3.5 px-4 rounded-xl shadow-md text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 transition-all">DAFTAR SEKARANG</button>
-                        </form>
-
-                        <div class="relative">
-                            <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-gray-200"></div></div>
-                            <div class="relative flex justify-center text-sm"><span class="px-2 bg-white text-gray-400 text-xs font-bold">ATAU</span></div>
-                        </div>
-                        <button type="button" onclick="window.loginWithGoogle()" class="w-full py-3 px-4 rounded-xl shadow-sm border border-gray-200 text-sm font-bold text-gray-700 bg-white hover:bg-gray-50 flex items-center justify-center transition-all mt-4">
-                            <img src="https://www.svgrepo.com/show/475656/google-color.svg" class="w-5 h-5 mr-2" alt="Google">
-                            Daftar dengan Google
-                        </button>
-
-                        <p class="text-sm text-center text-gray-600 mt-6">Sudah punya akun? <a href="#" onclick="navigate('login')" class="font-bold text-blue-600 hover:underline">Masuk</a></p>
+                <div class="flex flex-col justify-center min-h-screen px-6 bg-gradient-to-br from-blue-600 to-blue-800 text-white py-10">
+                    <div class="text-center mb-6">
+                        <h1 class="text-2xl font-black">Daftar Akun Baru</h1>
+                        <p class="text-xs text-blue-200 mt-1">Mulai hasilkan cuan sekarang</p>
                     </div>
-                </div>`;
-        }
-
-        function renderBottomNav(activeTab) {
-            return `
-                <div class="fixed bottom-0 w-full max-w-md bg-white border-t px-6 py-2 flex justify-around items-center text-[10px] font-medium text-gray-400 z-50">
-                    <button onclick="window.navigate('home')" class="flex flex-col items-center ${activeTab === 'home' ? 'text-blue-600' : 'hover:text-gray-500 transition'}"><i class="fa-solid fa-house mb-1 text-lg"></i> Beranda</button>
-                    <button onclick="window.navigate('caricuan')" class="flex flex-col items-center ${activeTab === 'caricuan' ? 'text-blue-600' : 'hover:text-gray-500 transition'} relative">
-                        ${activeTab === 'caricuan' ? `<div class="absolute -top-4 bg-blue-600 w-11 h-11 rounded-full flex items-center justify-center text-white border-4 border-white shadow-sm"><i class="fa-solid fa-wallet text-lg"></i></div><span class="mt-7">CariCuan</span>` : `<i class="fa-solid fa-wallet mb-1 text-lg"></i> CariCuan`}
-                    </button>
-                    <button onclick="window.navigate('profile')" class="flex flex-col items-center ${activeTab === 'profile' ? 'text-blue-600' : 'hover:text-gray-500 transition'}"><i class="fa-regular fa-user mb-1 text-lg"></i> Profil</button>
+                    <form id="registerForm" class="bg-white text-gray-800 p-6 rounded-3xl shadow-2xl space-y-4">
+                        <div>
+                            <label class="text-xs font-bold text-gray-600 mb-1 block">Username</label>
+                            <input type="text" id="rUsername" class="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-blue-500 bg-gray-50" placeholder="Bebas tanpa batas karakter" required>
+                        </div>
+                        <div>
+                            <label class="text-xs font-bold text-gray-600 mb-1 block">Password</label>
+                            <div class="relative">
+                                <input type="password" id="rPassword" class="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-blue-500 bg-gray-50 pr-10" placeholder="Min. 7 huruf & 4 angka" required>
+                                <button type="button" onclick="togglePassword('rPassword', this)" class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"><i class="fa-regular fa-eye"></i></button>
+                            </div>
+                            <p class="text-[10px] text-gray-400 mt-1">Minimal 7 huruf dan minimal 4 angka (contoh: cangkir1234)</p>
+                        </div>
+                        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl font-bold text-sm shadow-lg transition duration-200 mt-2">Daftar Sekarang</button>
+                        <p class="text-center text-xs text-gray-500 mt-4">Sudah punya akun? <button type="button" onclick="navigate('login')" class="text-blue-600 font-bold hover:underline">Masuk</button></p>
+                    </form>
                 </div>`;
         }
 
@@ -398,15 +259,21 @@
                 </div>
             `).join('');
 
+            const unreadCount = notificationsData.filter(n => !n.readBy || !n.readBy.includes(currentUser.id)).length;
+
             return `
                 <div class="flex-1 overflow-y-auto pb-20 bg-gray-50 hide-scrollbar">
                     <div class="bg-blue-500 px-4 pt-6 pb-16 rounded-b-[2rem] relative z-0">
                         <div class="flex items-center justify-between mb-4">
                             <div class="flex items-center text-white space-x-2"><i class="fa-regular fa-lightbulb text-2xl"></i><span class="font-bold text-lg">Cari Uang Yuk</span></div>
+                            <button onclick="navigate('notifications')" class="relative text-white p-2 rounded-full bg-white/10 hover:bg-white/20 transition">
+                                <i class="fa-regular fa-bell text-lg"></i>
+                                ${unreadCount > 0 ? `<span class="absolute -top-1 -right-1 bg-red-500 text-white text-[9px] font-bold w-4 h-4 rounded-full flex items-center justify-center border border-white">${unreadCount}</span>` : ''}
+                            </button>
                         </div>
                         <div class="relative">
                             <i class="fa-solid fa-magnifying-glass absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 text-sm"></i>
-                            <input type="text" placeholder="Mau Cari Misi Menarik Apa ?" class="w-full pl-10 pr-4 py-2.5 rounded-full text-sm outline-none text-gray-700 font-medium shadow-inner bg-white cursor-text disabled">
+                            <input type="text" placeholder="Mau Cari Misi Menarik Apa ?" class="w-full pl-10 pr-4 py-2.5 rounded-full text-sm outline-none text-gray-700 font-medium shadow-inner bg-white cursor-text" readonly>
                         </div>
                     </div>
 
@@ -425,240 +292,247 @@
 
                     <div class="px-4 mt-6">
                         <div class="flex justify-between items-center mb-4"><h2 class="text-lg font-bold text-gray-800">Misi Terbaru</h2><button onclick="navigate('caricuan')" class="text-xs text-blue-600 font-semibold bg-blue-50 px-3 py-1.5 rounded-full">Lihat Semua</button></div>
-                        <div class="space-y-3">${latestMissionsHtml || '<p class="text-center text-sm">Belum ada misi</p>'}</div>
+                        <div class="space-y-3">${latestMissionsHtml || '<p class="text-center text-sm text-gray-400 py-4">Belum ada misi</p>'}</div>
                     </div>
                 </div>
                 ${renderBottomNav('home')}`;
         }
 
+        function renderNotifications() {
+            const listHtml = notificationsData.map(n => {
+                const isRead = n.readBy && n.readBy.includes(currentUser.id);
+                return `
+                    <div class="bg-white p-4 rounded-2xl shadow-sm border ${isRead ? 'border-gray-100 opacity-80' : 'border-blue-200 bg-blue-50/30'} mb-3">
+                        <div class="flex justify-between items-start mb-1">
+                            <h3 class="text-sm font-bold text-gray-800 flex items-center"><i class="fa-solid fa-circle-info text-blue-500 mr-2"></i> ${n.title}</h3>
+                            ${!isRead ? '<span class="bg-blue-600 text-white text-[9px] font-bold px-2 py-0.5 rounded-full">Baru</span>' : ''}
+                        </div>
+                        <p class="text-xs text-gray-600 ml-5">${n.message}</p>
+                    </div>`;
+            }).join('');
+
+            return `
+                <div class="flex flex-col h-full bg-gray-50">
+                    <div class="bg-blue-500 text-white p-4 flex items-center justify-between shadow-md">
+                        <div class="flex items-center space-x-3">
+                            <button onclick="navigate('home')"><i class="fa-solid fa-arrow-left text-xl"></i></button>
+                            <h1 class="text-lg font-bold">Notifikasi</h1>
+                        </div>
+                        <button onclick="window.markAllNotificationsRead()" class="text-xs bg-white text-blue-600 px-3 py-1.5 rounded-full font-bold shadow-sm hover:bg-blue-50 transition">Baca Semua</button>
+                    </div>
+                    <div class="p-4 flex-1 overflow-y-auto hide-scrollbar">
+                        <div class="space-y-2">${listHtml || '<p class="text-sm text-gray-500 text-center py-10">Belum ada notifikasi.</p>'}</div>
+                    </div>
+                </div>`;
+        }
+
         function renderCariCuan() {
-            // Apply Filters & Sort
             let filtered = missionsData.filter(m => {
-                let isComp = !!completedMissions[m.id];
-                if (uiState.filterStatus === 'Tersedia' && isComp) return false;
-                if (uiState.filterStatus === 'Diambil' && !isComp) return false;
-                if (uiState.filterCategory !== 'Semua' && m.category !== uiState.filterCategory) return false;
-                return true;
+                const isCompleted = completedMissions[m.id];
+                const matchStatus = uiState.filterStatus === 'tersedia' ? !isCompleted : isCompleted;
+                const matchCat = uiState.filterCategory === 'Semua' || m.category === uiState.filterCategory;
+                return matchStatus && matchCat;
             });
 
-            filtered.sort((a, b) => {
-                let dateA = new Date(a.createdAt).getTime();
-                let dateB = new Date(b.createdAt).getTime();
-                if (uiState.sortType === 'newest') return dateB - dateA;
-                if (uiState.sortType === 'highest') return b.reward - a.reward;
-                if (uiState.sortType === 'lowest') return a.reward - b.reward;
-                return 0;
-            });
+            if (uiState.sortMode === 'Reward Tertinggi') filtered.sort((a,b) => b.reward - a.reward);
+            else if (uiState.sortMode === 'Reward Terendah') filtered.sort((a,b) => a.reward - b.reward);
 
-            let sortLabel = "Terbaru";
-            if (uiState.sortType === 'highest') sortLabel = "Tertinggi";
-            if (uiState.sortType === 'lowest') sortLabel = "Terendah";
-
-            let missionHtml = filtered.map(m => `
+            const missionsHtml = filtered.map(m => `
                 <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 mb-3 flex items-start justify-between">
                     <div class="flex items-start space-x-3 w-[70%]">
-                        <div class="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 ${m.bg || 'bg-blue-100'} mt-1"><i class="${m.icon || 'fa-solid fa-gift text-blue-500'} text-xl"></i></div>
+                        <div class="w-12 h-12 rounded-xl flex items-center justify-center ${m.bg || 'bg-blue-100'}"><i class="${m.icon || 'fa-solid fa-gift text-blue-500'} text-xl"></i></div>
                         <div>
-                            <p class="text-[10px] font-bold text-gray-500 uppercase tracking-wider">${m.category || 'Misi'}</p>
-                            <h3 class="text-sm font-bold text-gray-800 leading-tight">${m.title}</h3>
-                            <p class="text-[10px] text-gray-500 mt-1 line-clamp-2 leading-snug">${m.description || ''}</p>
-                            <p class="text-sm font-bold text-green-600 mt-1.5 flex items-center"><i class="fa-solid fa-money-bill-wave mr-1 text-xs"></i> ${formatRupiah(m.reward)}</p>
+                            <p class="text-[10px] font-bold text-gray-500 uppercase">${m.category}</p>
+                            <h3 class="text-sm font-bold text-gray-800">${m.title}</h3>
+                            <p class="text-[11px] text-gray-500 mt-0.5 line-clamp-1">${m.description || ''}</p>
+                            <p class="text-sm font-bold text-green-600 mt-1"><i class="fa-solid fa-money-bill-wave mr-1"></i> ${formatRupiah(m.reward)}</p>
                         </div>
                     </div>
                     <div class="flex flex-col items-end space-y-2 w-[30%]">
-                        <span class="text-[10px] text-blue-500 font-medium bg-blue-50 px-2 py-0.5 rounded"><i class="fa-regular fa-clock mr-1"></i> ${m.duration}</span>
-                        <button onclick="window.claimMissionHandler('${m.id}')" class="w-full py-1.5 ${completedMissions[m.id] ? 'bg-gray-200 text-gray-500' : 'bg-blue-600 text-white shadow-sm'} rounded-full text-xs font-bold transition">
-                            ${completedMissions[m.id] ? 'Diambil' : 'Tersedia'}
-                        </button>
+                        <span class="text-[10px] text-blue-500 font-medium bg-blue-50 px-2 py-0.5 rounded"><i class="fa-regular fa-clock"></i> ${m.duration}</span>
+                        <button onclick="window.claimMissionHandler('${m.id}')" class="w-full py-1.5 ${completedMissions[m.id] ? 'bg-gray-200 text-gray-500' : 'bg-blue-600 text-white'} rounded-full text-xs font-bold">${completedMissions[m.id] ? 'Diambil' : 'Tersedia'}</button>
                     </div>
                 </div>
             `).join('');
 
-            const catButtons = ['Semua', ...categoriesData.map(c=>c.name)].map(cat => `
-                <button onclick="window.setFilterCategory('${cat}')" class="px-4 py-1.5 rounded-full border ${uiState.filterCategory === cat ? 'bg-blue-50 border-blue-500 text-blue-600' : 'bg-white border-gray-200 text-gray-700'} text-[11px] font-semibold whitespace-nowrap shadow-sm transition">${cat}</button>
+            const catTabs = [{ name: 'Semua' }, ...categoriesData].map(c => `
+                <button onclick="window.setFilterCategory('${c.name}')" class="px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${uiState.filterCategory === c.name ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-gray-600 border border-gray-200'}">${c.name}</button>
             `).join('');
 
-            const latestActivity = activitiesData[0];
-            const activityText = latestActivity ? `Rp${latestActivity.reward.toLocaleString('id-ID')} didapat ${latestActivity.username}` : 'Belum ada aktivitas terbaru';
+            const latestActivity = activitiesData[0] ? `<span class="text-blue-700 font-black">${formatRupiah(activitiesData[0].reward)} didapat ${activitiesData[0].username}</span>` : 'Belum ada aktivitas';
 
             return `
-                <div class="bg-blue-500 text-white p-4 pb-12 rounded-b-[2rem] shadow-sm z-10 relative">
-                    <div class="flex justify-between items-center mb-4">
-                        <button onclick="navigate('home')" class="text-white"><i class="fa-solid fa-arrow-left text-lg"></i></button>
-                        <div class="flex items-center space-x-2"><i class="fa-regular fa-lightbulb text-xl"></i><span class="text-lg font-bold">Cari Cuan</span></div>
-                        <div class="w-6"></div>
+                <div class="flex flex-col h-full bg-gray-50 pb-20">
+                    <div class="bg-blue-600 text-white p-4 shadow-md flex items-center justify-between">
+                        <h1 class="text-base font-black"><i class="fa-solid fa-coins mr-2"></i> CariCuan</h1>
+                        <div class="bg-white/10 px-3 py-1 rounded-full text-[11px] font-semibold border border-white/20"><i class="fa-solid fa-bullhorn text-amber-300 mr-1"></i> ${latestActivity}</div>
                     </div>
-                    <div class="flex justify-center mb-2">
-                        <div class="flex items-center space-x-2 bg-white/20 px-3 py-1 rounded-full text-[10px] font-medium backdrop-blur-sm shadow-inner">
-                            <i class="fa-solid fa-user-check text-green-300"></i>
-                            <span class="font-bold tracking-wide">${activityText}</span>
-                            <i class="fa-regular fa-bell ml-1"></i>
-                        </div>
-                    </div>
-                </div>
 
-                <div class="-mt-8 mx-4 bg-white rounded-2xl p-5 shadow-[0_4px_20px_rgb(0,0,0,0.08)] text-gray-800 flex justify-between items-center relative z-20 border border-gray-50">
-                    <div class="flex-1">
-                        <p class="text-[11px] text-gray-500 font-bold uppercase tracking-wider mb-1">Total Saldo Aktif</p>
-                        <h2 class="text-2xl font-black text-gray-800">${formatRupiah(currentUser.balance || 0)}</h2>
-                    </div>
-                    <div class="flex space-x-6 text-center">
-                        <button onclick="navigate('withdraw')" class="flex flex-col items-center text-gray-500 hover:text-blue-600 transition">
-                            <div class="w-10 h-10 rounded-full bg-gray-50 border border-gray-100 flex items-center justify-center mb-1.5 shadow-sm"><i class="fa-solid fa-clock-rotate-left text-base text-blue-500"></i></div>
-                            <span class="text-[10px] font-bold">Riwayat</span>
-                        </button>
-                        <button onclick="navigate('withdraw')" class="flex flex-col items-center text-gray-500 hover:text-blue-600 transition">
-                            <div class="w-10 h-10 rounded-full bg-blue-50 border border-blue-100 flex items-center justify-center mb-1.5 shadow-sm"><i class="fa-solid fa-arrow-down-to-square text-base text-blue-600"></i></div>
-                            <span class="text-[10px] font-bold">Tarik</span>
-                        </button>
-                    </div>
-                </div>
-
-                <div class="flex-1 overflow-y-auto px-4 pt-6 pb-24 bg-gray-50 hide-scrollbar">
-                    <div class="flex justify-between items-center mb-4">
-                        <div class="flex space-x-2">
-                            <button onclick="window.setFilterStatus('Tersedia')" class="px-4 py-1.5 rounded-full border ${uiState.filterStatus === 'Tersedia' ? 'border-blue-500 text-blue-600 bg-blue-50' : 'border-gray-200 text-gray-500 bg-white'} text-[11px] font-bold shadow-sm transition">Tersedia</button>
-                            <button onclick="window.setFilterStatus('Diambil')" class="px-4 py-1.5 rounded-full border ${uiState.filterStatus === 'Diambil' ? 'border-blue-500 text-blue-600 bg-blue-50' : 'border-gray-200 text-gray-500 bg-white'} text-[11px] font-bold shadow-sm transition">Diambil</button>
-                        </div>
-                        <div class="flex items-center space-x-3 text-[11px] text-gray-600 font-medium">
-                            <span class="text-gray-300">|</span>
-                            <button onclick="window.cycleSort()" class="flex items-center text-blue-600 hover:text-blue-800 font-bold bg-blue-50 px-2 py-1 rounded">Urutkan: ${sortLabel} <i class="fa-solid fa-arrow-down-up-across-line ml-1"></i></button>
+                    <div class="bg-white p-4 border-b border-gray-100">
+                        <div class="flex justify-between items-center mb-3">
+                            <div>
+                                <p class="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Total Saldo Aktif</p>
+                                <h3 class="text-2xl font-black text-gray-800">${formatRupiah(currentUser.balance || 0)}</h3>
+                            </div>
+                            <button onclick="navigate('withdraw')" class="bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-5 py-2.5 rounded-2xl text-xs font-black shadow-lg flex items-center space-x-2"><i class="fa-solid fa-wallet"></i><span>Tarik</span></button>
                         </div>
                     </div>
 
-                    <div class="flex space-x-2 overflow-x-auto hide-scrollbar pb-2 mb-4">${catButtons}</div>
-                    <div class="space-y-3 pb-6">${missionHtml || '<p class="text-center text-gray-500 py-10 text-sm border rounded-xl bg-white">Tidak ada misi sesuai filter.</p>'}</div>
+                    <div class="px-4 pt-3">
+                        <div class="flex bg-gray-200 p-1 rounded-xl mb-3">
+                            <button onclick="window.setFilterStatus('tersedia')" class="flex-1 py-2 rounded-lg text-xs font-bold transition ${uiState.filterStatus === 'tersedia' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-600'}">Tersedia</button>
+                            <button onclick="window.setFilterStatus('diambil')" class="flex-1 py-2 rounded-lg text-xs font-bold transition ${uiState.filterStatus === 'diambil' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-600'}">Diambil</button>
+                        </div>
+                        <div class="flex items-center justify-between space-x-2 mb-3">
+                            <div class="flex space-x-2 overflow-x-auto hide-scrollbar py-1 flex-1">${catTabs}</div>
+                            <button onclick="window.cycleSort()" class="bg-white border border-gray-200 px-3 py-2 rounded-xl text-xs font-bold text-gray-700 whitespace-nowrap shadow-sm"><i class="fa-solid fa-arrow-down-up-across-line mr-1 text-blue-500"></i> ${uiState.sortMode}</button>
+                        </div>
+                    </div>
+
+                    <div class="px-4 flex-1 overflow-y-auto hide-scrollbar">${missionsHtml || '<p class="text-center text-xs text-gray-400 py-10">Tidak ada misi ditemukan</p>'}</div>
                 </div>
                 ${renderBottomNav('caricuan')}`;
         }
 
-        window.claimMissionHandler = (id) => { const mission = missionsData.find(m => m.id === id); if(mission) claimMission(mission); };
+        function renderWithdraw() {
+            const hasData = currentUser.withdraw_method && currentUser.withdraw_account;
+            const userVerif = currentUser.verification_status || 'Unverified';
+
+            const historyHtml = withdrawalsData.filter(w => w.user_id === currentUser.id).map(w => `
+                <div class="bg-white p-3 rounded-xl border border-gray-100 flex justify-between items-center mb-2">
+                    <div>
+                        <p class="text-xs font-bold text-gray-800">${w.method} - ${w.account}</p>
+                        <p class="text-[10px] text-gray-400">${new Date(w.created_at).toLocaleDateString()}</p>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-xs font-black text-gray-800">${formatRupiah(w.amount)}</p>
+                        <span class="text-[10px] px-2 py-0.5 rounded font-bold ${w.status === 'Berhasil' ? 'bg-green-100 text-green-700' : w.status === 'Diproses' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}">${w.status}</span>
+                    </div>
+                </div>`).join('');
+
+            return `
+                <div class="flex flex-col h-full bg-gray-50 pb-20">
+                    <div class="bg-blue-600 text-white p-4 flex items-center space-x-3 shadow-md">
+                        <button onclick="navigate('caricuan')"><i class="fa-solid fa-arrow-left text-lg"></i></button>
+                        <h1 class="text-base font-bold">Penarikan Saldo</h1>
+                    </div>
+                    <div class="p-4 flex-1 overflow-y-auto hide-scrollbar space-y-4">
+                        <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 text-center">
+                            <p class="text-xs text-gray-400 font-bold uppercase">Saldo Tersedia</p>
+                            <h2 class="text-3xl font-black text-gray-800 mt-1">${formatRupiah(currentUser.balance || 0)}</h2>
+                            <p class="text-[10px] text-gray-400 mt-1">Minimal penarikan Rp20.000</p>
+                        </div>
+
+                        ${userVerif !== 'Verified' ? `
+                            <div class="bg-amber-50 border border-amber-200 text-amber-800 p-4 rounded-2xl text-xs font-medium">
+                                <i class="fa-solid fa-triangle-exclamation mr-1"></i> Akun Anda belum terverifikasi. Silakan lakukan verifikasi di menu Profil terlebih dahulu untuk dapat melakukan penarikan.
+                            </div>
+                        ` : ''}
+
+                        <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
+                            <h3 class="text-xs font-bold text-gray-800 mb-3 uppercase tracking-wider"><i class="fa-solid fa-lock mr-1 text-blue-600"></i> Akun Penarikan Tujuan</h3>
+                            ${hasData ? `
+                                <div class="bg-gray-50 p-3 rounded-xl border border-gray-200 flex justify-between items-center mb-3">
+                                    <div>
+                                        <p class="text-xs font-bold text-gray-700 uppercase">${currentUser.withdraw_method}</p>
+                                        <p class="text-sm font-black text-gray-900">${currentUser.withdraw_account}</p>
+                                    </div>
+                                    <span class="text-[10px] bg-green-100 text-green-700 px-2 py-1 rounded-lg font-bold">Terkunci</span>
+                                </div>
+                                <p class="text-[10px] text-gray-400 mb-4">*Data tidak dapat diubah sendiri. Hubungi admin jika ingin mengganti akun penarikan.</p>
+                                <form id="withdrawForm" class="space-y-3">
+                                    <div>
+                                        <label class="text-xs font-bold text-gray-600 mb-1 block">Jumlah Tarik (Rp)</label>
+                                        <input type="number" id="wAmount" placeholder="Min. 20000" class="w-full px-4 py-2.5 rounded-xl border text-sm font-semibold bg-gray-50" min="20000" required>
+                                    </div>
+                                    <button type="submit" ${userVerif !== 'Verified' ? 'disabled' : ''} class="w-full bg-blue-600 text-white py-3 rounded-xl font-bold text-sm shadow-md disabled:bg-gray-300">Ajukan Penarikan</button>
+                                </form>
+                            ` : `
+                                <form id="setupWithdrawForm" class="space-y-3">
+                                    <div>
+                                        <label class="text-xs font-bold text-gray-600 mb-1 block">Pilih Kategori</label>
+                                        <select id="swMethod" class="w-full px-4 py-2.5 rounded-xl border text-sm bg-gray-50" required>
+                                            <option value="">-- Pilih E-Wallet / Bank --</option>
+                                            <option value="DANA">DANA</option>
+                                            <option value="GoPay">GoPay</option>
+                                            <option value="SeaBank">SeaBank</option>
+                                            <option value="ShopeePay">ShopeePay</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="text-xs font-bold text-gray-600 mb-1 block">Nomor Akun / Rekening</label>
+                                        <input type="text" id="swAccount" placeholder="Contoh: 08123456789" class="w-full px-4 py-2.5 rounded-xl border text-sm bg-gray-50" required>
+                                    </div>
+                                    <p class="text-[10px] text-red-500 font-semibold">*Data penarikan bersifat permanen dan tidak dapat dihapus atau diganti sendiri setelah disimpan.</p>
+                                    <button type="submit" class="w-full bg-blue-600 text-white py-3 rounded-xl font-bold text-sm shadow-md">Simpan Data Penarikan</button>
+                                </form>
+                            `}
+                        </div>
+
+                        <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
+                            <h3 class="text-xs font-bold text-gray-800 mb-3 uppercase tracking-wider">Riwayat Penarikan</h3>
+                            <div class="space-y-2">${historyHtml || '<p class="text-xs text-gray-400 text-center py-4">Belum ada riwayat penarikan</p>'}</div>
+                        </div>
+                    </div>
+                </div>
+                ${renderBottomNav('caricuan')}`;
+        }
 
         function renderProfile() {
+            const userVerif = currentUser.verification_status || 'Unverified';
+
             return `
-                <div class="flex flex-col h-full bg-gray-50">
-                    <div class="bg-blue-500 text-white p-6 pb-12 rounded-b-[2rem] shadow-sm relative">
-                        <h1 class="text-xl font-bold text-center mb-4">Profil Akun</h1>
-                        <div class="flex items-center justify-center space-x-4">
-                            <div class="w-16 h-16 bg-white rounded-full flex items-center justify-center text-blue-500 text-3xl font-bold shadow-md relative">
-                                <i class="fa-regular fa-user"></i>
-                                ${currentUser.verificationStatus === 'Verified' ? '<div class="absolute -bottom-1 -right-1 bg-green-500 rounded-full w-6 h-6 flex items-center justify-center border-2 border-white"><i class="fa-solid fa-check text-[10px]"></i></div>' : ''}
-                            </div>
-                        </div>
-                        <h2 class="text-center text-lg font-bold mt-2">${currentUser.username}</h2>
-                        <p class="text-center text-sm text-blue-100">${currentUser.role === 'admin' ? 'Administrator' : 'Pengguna Aktif'}</p>
+                <div class="flex flex-col h-full bg-gray-50 pb-20">
+                    <div class="bg-blue-600 text-white p-6 shadow-md text-center relative">
+                        <div class="w-20 h-20 bg-white/20 rounded-full mx-auto flex items-center justify-center text-3xl font-black mb-2 shadow-inner"><i class="fa-solid fa-user"></i></div>
+                        <h1 class="text-lg font-black">${currentUser.username}</h1>
+                        <span class="inline-block mt-1 px-3 py-0.5 rounded-full text-[10px] font-bold ${userVerif === 'Verified' ? 'bg-green-500 text-white' : userVerif === 'Pending' ? 'bg-amber-500 text-white' : 'bg-red-500 text-white'}">${userVerif === 'Verified' ? 'Terverifikasi' : userVerif === 'Pending' ? 'Menunggu Verifikasi' : 'Belum Verifikasi'}</span>
                     </div>
 
-                    <div class="flex-1 px-4 -mt-6 overflow-y-auto pb-24 space-y-4 relative z-10 hide-scrollbar">
-                        
-                        <!-- Verification Form -->
-                        <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
-                            <h3 class="font-bold text-gray-800 text-sm mb-2"><i class="fa-solid fa-id-card-clip text-blue-500 mr-2"></i> Verifikasi Data Diri</h3>
-                            ${currentUser.verificationStatus === 'Verified' ? 
-                                `<div class="bg-green-50 text-green-700 p-3 rounded-xl text-xs font-bold border border-green-200 flex items-center"><i class="fa-solid fa-circle-check text-lg mr-2"></i> Akun Anda sudah terverifikasi! Anda bisa mengerjakan misi.</div>` 
-                            : currentUser.verificationStatus === 'Pending' ? 
-                                `<div class="bg-yellow-50 text-yellow-700 p-3 rounded-xl text-xs font-bold border border-yellow-200 flex items-center"><i class="fa-solid fa-clock text-lg mr-2"></i> Data sedang diverifikasi oleh Admin. Harap tunggu.</div>`
-                            : 
-                                `<form id="verificationForm" class="space-y-3">
-                                    ${currentUser.verificationStatus === 'Rejected' ? `<p class="text-xs text-red-500 font-bold mb-2">Verifikasi sebelumnya ditolak. Silahkan kirim ulang.</p>` : ''}
+                    <div class="p-4 flex-1 overflow-y-auto hide-scrollbar space-y-4">
+                        ${userVerif !== 'Verified' ? `
+                            <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
+                                <h3 class="text-xs font-bold text-gray-800 mb-2 uppercase"><i class="fa-solid fa-shield-check text-blue-600 mr-1"></i> Verifikasi Identitas Akun</h3>
+                                <p class="text-[11px] text-gray-500 mb-3">Anda wajib verifikasi identitas agar bisa mengerjakan misi dan menarik saldo.</p>
+                                
+                                <div class="bg-blue-50 border border-blue-100 p-3 rounded-xl mb-3">
+                                    <p class="text-[11px] font-bold text-blue-900 mb-1">Contoh Foto Selfie Valid:</p>
+                                    <p class="text-[10px] text-blue-800">Pegang selembar kertas bertuliskan tangan: <b>"Verifikasi Akun Cari Uang Yuk"</b> bersanding dengan wajah Anda dengan jelas.</p>
+                                </div>
+
+                                <form id="verificationForm" class="space-y-3">
                                     <div>
-                                        <label class="block text-xs font-bold text-gray-700 mb-1">Usia Anda</label>
-                                        <input type="number" id="vAge" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-sm" required min="10" max="100" placeholder="Contoh: 20">
+                                        <label class="text-xs font-bold text-gray-600 mb-1 block">Usia Anda (Tahun)</label>
+                                        <input type="number" id="vAge" class="w-full px-4 py-2.5 rounded-xl border text-sm bg-gray-50" placeholder="Contoh: 18" required>
                                     </div>
                                     <div>
-                                        <label class="block text-xs font-bold text-gray-700 mb-1">Foto Selfie Verifikasi</label>
-                                        <p class="text-[10px] text-gray-500 mb-2">Pegang kertas bertuliskan <span class="font-bold">"Verifikasi Akun Cari Uang Yuk"</span> di bawah dagu Anda. Pastikan wajah dan tulisan terlihat jelas.</p>
-                                        <div class="bg-gray-100 p-3 rounded-xl mb-3 flex justify-center border border-dashed border-gray-300">
-                                            <div class="w-24 h-32 bg-gray-200 rounded relative overflow-hidden flex items-center justify-center border border-gray-400">
-                                                <i class="fa-solid fa-user text-3xl text-gray-400"></i>
-                                                <div class="absolute bottom-3 bg-white px-1 py-0.5 border border-gray-400 text-[6px] font-bold text-center w-[80%] mx-auto leading-[1.2]">Verifikasi Akun<br>Cari Uang Yuk</div>
-                                            </div>
-                                        </div>
-                                        <input type="file" id="vSelfie" accept="image/*" class="w-full text-xs text-gray-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" required>
+                                        <label class="text-xs font-bold text-gray-600 mb-1 block">Upload Foto Selfie Memegang Kertas</label>
+                                        <input type="file" id="vPhoto" accept="image/*" class="w-full px-3 py-2 rounded-xl border text-xs bg-gray-50" required>
                                     </div>
-                                    <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl shadow-sm text-sm transition">Kirim Verifikasi</button>
-                                </form>`
-                            }
+                                    <button type="submit" class="w-full bg-blue-600 text-white py-2.5 rounded-xl font-bold text-xs shadow-md">Kirim Verifikasi</button>
+                                </form>
+                            </div>
+                        ` : ''}
+
+                        <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
+                            <h3 class="text-xs font-bold text-gray-800 mb-3 uppercase tracking-wider">Ubah Password Akun</h3>
+                            <form id="changePasswordForm" class="space-y-3">
+                                <div>
+                                    <label class="text-xs font-bold text-gray-600 mb-1 block">Konfirmasi Username Anda</label>
+                                    <input type="text" id="cpUsername" class="w-full px-4 py-2.5 rounded-xl border text-sm bg-gray-50" placeholder="Masukkan username Anda" required>
+                                </div>
+                                <div>
+                                    <label class="text-xs font-bold text-gray-600 mb-1 block">Password Baru</label>
+                                    <input type="password" id="cpNewPassword" class="w-full px-4 py-2.5 rounded-xl border text-sm bg-gray-50" placeholder="Min. 7 huruf & 4 angka" required>
+                                </div>
+                                <button type="submit" class="w-full bg-gray-900 text-white py-2.5 rounded-xl font-bold text-xs shadow-md">Perbarui Password</button>
+                            </form>
                         </div>
 
-                        <form id="changePasswordForm" class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
-                            <h3 class="font-bold text-gray-800 text-sm mb-2"><i class="fa-solid fa-lock text-blue-500 mr-2"></i> Ubah Password</h3>
-                            <div>
-                                <label class="block text-xs font-bold text-gray-700 mb-1">Username (Untuk Verifikasi)</label>
-                                <input type="text" id="cpUsername" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-sm" required>
-                            </div>
-                            <div>
-                                <label class="block text-xs font-bold text-gray-700 mb-1">Password Baru</label>
-                                <div class="relative">
-                                    <input type="password" id="cpPassword" placeholder="Min. 7 kar. & 4 angka" class="w-full px-3 py-2 pr-10 bg-gray-50 border rounded-xl text-sm" required>
-                                    <button type="button" onclick="togglePassword('cpPassword')" class="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400"><i id="cpPassword-icon" class="fa-regular fa-eye"></i></button>
-                                </div>
-                            </div>
-                            <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl shadow-sm text-sm transition">Simpan Password Baru</button>
-                        </form>
-
-                        <button onclick="window.logout()" class="w-full py-3 bg-red-50 text-red-600 font-bold rounded-xl border border-red-100 shadow-sm hover:bg-red-100 transition mt-4">
-                            <i class="fa-solid fa-arrow-right-from-bracket mr-2"></i> Keluar (Logout)
-                        </button>
+                        <button onclick="window.logout()" class="w-full bg-red-50 text-red-600 border border-red-200 py-3 rounded-2xl font-bold text-xs shadow-sm hover:bg-red-100 transition">Keluar (Logout)</button>
                     </div>
                 </div>
                 ${renderBottomNav('profile')}`;
-        }
-
-        function renderWithdraw() {
-            const wdMethod = currentUser.withdrawData?.method || '';
-            const wdAccount = currentUser.withdrawData?.account || '';
-            let historyHtml = withdrawalsData.filter(w => w.userId === currentUser.id).map(w => `
-                <div class="flex justify-between items-center py-2 border-b border-gray-100">
-                    <div><p class="text-sm font-semibold">${formatRupiah(w.amount)}</p><p class="text-xs text-gray-500">${w.method} - ${w.account}</p></div>
-                    <span class="text-xs px-2 py-1 rounded-full ${w.status === 'Berhasil' ? 'bg-green-100 text-green-700' : (w.status === 'Diproses' ? 'bg-blue-100 text-blue-700' : 'bg-yellow-100 text-yellow-700')}">${w.status}</span>
-                </div>
-            `).join('');
-
-            return `
-                <div class="flex flex-col h-full bg-gray-50">
-                    <div class="bg-blue-500 text-white p-4 flex items-center shadow-md">
-                        <button onclick="navigate('caricuan')" class="mr-4"><i class="fa-solid fa-arrow-left text-xl"></i></button>
-                        <h1 class="text-lg font-bold">Tarik Saldo</h1>
-                    </div>
-                    <div class="p-4 flex-1 overflow-y-auto">
-                        <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 mb-6 text-center">
-                            <p class="text-sm text-gray-500 mb-1">Total Saldo Aktif</p>
-                            <h2 class="text-3xl font-black text-gray-800">${formatRupiah(currentUser.balance || 0)}</h2>
-                        </div>
-                        <form id="withdrawForm" class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
-                            <h3 class="font-bold text-gray-800 text-sm border-b pb-2 mb-4">Informasi Penarikan</h3>
-                            ${currentUser.withdrawData ? `
-                                <div class="bg-blue-50 p-3 rounded-xl border border-blue-100 mb-4">
-                                    <p class="text-xs text-blue-800 mb-1"><i class="fa-solid fa-lock mr-1"></i> Data penarikan terkunci. Hubungi admin untuk mengubah.</p>
-                                    <p class="text-sm font-semibold text-gray-800">${wdMethod} - ${wdAccount}</p>
-                                </div>` : ''}
-                            <div>
-                                <label class="block text-xs font-bold text-gray-700 mb-1">Metode</label>
-                                <select id="wdMethod" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-sm" ${currentUser.withdrawData ? 'disabled' : 'required'}>
-                                    <option value="">Pilih Metode</option>
-                                    <option value="DANA" ${wdMethod==='DANA'?'selected':''}>DANA</option>
-                                    <option value="GoPay" ${wdMethod==='GoPay'?'selected':''}>GoPay</option>
-                                    <option value="SeaBank" ${wdMethod==='SeaBank'?'selected':''}>SeaBank</option>
-                                    <option value="ShopeePay" ${wdMethod==='ShopeePay'?'selected':''}>ShopeePay</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block text-xs font-bold text-gray-700 mb-1">Nomor Akun / Rekening</label>
-                                <input type="text" id="wdAccount" value="${wdAccount}" class="w-full px-3 py-2 bg-gray-50 border rounded-xl text-sm" placeholder="Contoh: 08123456789" ${currentUser.withdrawData ? 'disabled' : 'required'}>
-                            </div>
-                            <div>
-                                <label class="block text-xs font-bold text-gray-700 mb-1">Nominal (Min. Rp 20.000)</label>
-                                <input type="number" id="wdAmount" class="w-full px-3 py-2 border rounded-xl text-sm font-bold text-blue-600" placeholder="20000" min="20000" required>
-                            </div>
-                            <button type="submit" class="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-xl shadow-sm"><i class="fa-solid fa-arrow-down-to-square mr-2"></i> Tarik Sekarang</button>
-                        </form>
-                        <div class="mt-6 bg-white p-4 rounded-2xl shadow-sm border border-gray-100">
-                            <h3 class="font-bold text-gray-800 text-sm mb-3">Riwayat Anda</h3>
-                            <div class="space-y-1">${historyHtml || '<p class="text-xs text-gray-500 text-center py-4">Belum ada riwayat</p>'}</div>
-                        </div>
-                    </div>
-                </div>`;
         }
 
         function renderAdminLayout(activeTab) {
@@ -668,6 +542,7 @@
             else if (activeTab === 'admin-withdrawals') content = renderAdminWithdrawals();
             else if (activeTab === 'admin-users') content = renderAdminUsers();
             else if (activeTab === 'admin-verification') content = renderAdminVerification();
+            else if (activeTab === 'admin-notifications') content = renderAdminNotifications();
 
             return `
                 <div class="flex flex-col h-full bg-gray-100">
@@ -675,6 +550,7 @@
                     <div class="flex bg-gray-800 text-gray-300 text-[10px] font-bold uppercase overflow-x-auto hide-scrollbar">
                         <button onclick="window.navigate('admin-missions')" class="px-4 py-3 whitespace-nowrap ${['admin','admin-missions'].includes(activeTab) ? 'text-white border-b-2 border-blue-500 bg-gray-700' : 'hover:bg-gray-700'}">Misi</button>
                         <button onclick="window.navigate('admin-verification')" class="px-4 py-3 whitespace-nowrap ${activeTab === 'admin-verification' ? 'text-white border-b-2 border-blue-500 bg-gray-700' : 'hover:bg-gray-700'}">Verifikasi</button>
+                        <button onclick="window.navigate('admin-notifications')" class="px-4 py-3 whitespace-nowrap ${activeTab === 'admin-notifications' ? 'text-white border-b-2 border-blue-500 bg-gray-700' : 'hover:bg-gray-700'}">Notifikasi</button>
                         <button onclick="window.navigate('admin-categories')" class="px-4 py-3 whitespace-nowrap ${activeTab === 'admin-categories' ? 'text-white border-b-2 border-blue-500 bg-gray-700' : 'hover:bg-gray-700'}">Kategori</button>
                         <button onclick="window.navigate('admin-withdrawals')" class="px-4 py-3 whitespace-nowrap ${activeTab === 'admin-withdrawals' ? 'text-white border-b-2 border-blue-500 bg-gray-700' : 'hover:bg-gray-700'}">Penarikan</button>
                         <button onclick="window.navigate('admin-users')" class="px-4 py-3 whitespace-nowrap ${activeTab === 'admin-users' ? 'text-white border-b-2 border-blue-500 bg-gray-700' : 'hover:bg-gray-700'}">Pengguna</button>
@@ -683,38 +559,80 @@
                 </div>`;
         }
 
-        function renderAdminMissions() {
-            const listHtml = missionsData.map(m => `
-                <div class="bg-white p-3 rounded-xl shadow-sm border border-gray-200 mb-2 flex flex-col">
-                    <div class="flex justify-between items-start mb-2 border-b pb-2">
-                        <div class="flex-1 pr-2">
-                            <p class="font-bold text-sm text-gray-800 leading-tight">${m.title}</p>
-                            <p class="text-[10px] text-gray-500 line-clamp-1">${m.description}</p>
-                        </div>
-                        <div class="flex space-x-1">
-                            <button onclick="window.editMission('${m.id}')" class="text-blue-500 hover:text-blue-700 p-1.5 bg-blue-50 rounded"><i class="fa-solid fa-pen"></i></button>
-                            <button onclick="window.deleteMission('${m.id}')" class="text-red-500 hover:text-red-700 p-1.5 bg-red-50 rounded"><i class="fa-solid fa-trash"></i></button>
-                        </div>
+        function renderAdminNotifications() {
+            const listHtml = notificationsData.map(n => `
+                <div class="bg-white p-3 rounded-xl shadow-sm border mb-2 flex justify-between items-start">
+                    <div>
+                        <p class="font-bold text-sm text-gray-800">${n.title}</p>
+                        <p class="text-xs text-gray-600 mt-0.5">${n.message}</p>
                     </div>
-                    <div class="flex justify-between items-center"><p class="text-xs text-green-600 font-bold">${formatRupiah(m.reward)}</p><span class="text-[9px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded font-bold">${m.category} | ${m.duration}</span></div>
+                    <button onclick="window.deleteNotification('${n.id}')" class="text-red-500 hover:text-red-700 p-1 bg-red-50 rounded"><i class="fa-solid fa-trash"></i></button>
                 </div>`).join('');
 
             return `
                 <div class="bg-white p-4 rounded-xl shadow-sm mb-4 border border-gray-100">
-                    <h2 class="font-bold text-gray-800 mb-3 text-sm flex items-center"><i class="fa-solid fa-plus-circle text-blue-500 mr-2"></i> ${editMissionId ? 'Edit Misi' : 'Tambah Misi Baru'}</h2>
+                    <h2 class="font-bold text-gray-800 mb-3 text-sm flex items-center"><i class="fa-solid fa-bullhorn text-blue-500 mr-2"></i> Kirim Notifikasi Broadcast</h2>
+                    <form id="sendNotificationForm" class="space-y-3">
+                        <input type="text" id="nTitle" placeholder="Judul Pengumuman" class="w-full px-3 py-2 border rounded-lg text-sm bg-gray-50" required>
+                        <textarea id="nMessage" rows="3" placeholder="Isi Pesan Notifikasi" class="w-full px-3 py-2 border rounded-lg text-sm bg-gray-50 resize-none" required></textarea>
+                        <button type="submit" class="w-full bg-blue-600 text-white py-2.5 rounded-lg text-sm font-bold shadow-md">Kirim ke Semua Pengguna</button>
+                    </form>
+                </div>
+                <h2 class="font-bold text-gray-800 mb-2 text-sm px-1">Riwayat Notifikasi</h2>
+                <div class="space-y-2">${listHtml || '<p class="text-sm text-gray-500 text-center py-4 bg-white rounded border">Belum ada notifikasi.</p>'}</div>`;
+        }
+
+        function renderAdminVerification() {
+            const pendingUsers = usersData.filter(u => u.verification_status === 'Pending');
+            const listHtml = pendingUsers.map(u => `
+                <div class="bg-white p-4 rounded-xl shadow-sm border mb-3 flex flex-col space-y-2">
+                    <div class="flex justify-between items-center">
+                        <p class="font-bold text-sm text-gray-850">Username: ${u.username}</p>
+                        <span class="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded font-bold">Usia: ${u.age || '-'} Thn</span>
+                    </div>
+                    ${u.selfie_url ? `<img src="${u.selfie_url}" class="w-full h-48 object-cover rounded-lg border" alt="Selfie">` : '<p class="text-xs text-gray-400">Tidak ada foto</p>'}
+                    <div class="flex space-x-2 pt-1">
+                        <button onclick="window.verifyUser('${u.id}', 'Verified')" class="flex-1 bg-green-600 text-white py-2 rounded-lg text-xs font-bold shadow">Setujui</button>
+                        <button onclick="window.verifyUser('${u.id}', 'Rejected')" class="flex-1 bg-red-600 text-white py-2 rounded-lg text-xs font-bold shadow">Tolak</button>
+                    </div>
+                </div>`).join('');
+
+            return `
+                <h2 class="font-bold text-gray-800 mb-3 text-sm">Daftar Pending Verifikasi Identitas</h2>
+                <div class="space-y-3">${listHtml || '<p class="text-sm text-gray-500 text-center py-6 bg-white rounded border">Tidak ada antrean verifikasi.</p>'}</div>`;
+        }
+
+        function renderAdminMissions() {
+            const catOptions = categoriesData.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
+            const listHtml = missionsData.map(m => `
+                <div class="bg-white p-3 rounded-xl shadow-sm border mb-2 flex justify-between items-center">
+                    <div>
+                        <p class="font-bold text-sm text-gray-800">${m.title}</p>
+                        <p class="text-xs text-green-600 font-semibold">${formatRupiah(m.reward)} • ${m.category}</p>
+                    </div>
+                    <div class="flex space-x-1">
+                        <button onclick="window.editMissionModal('${m.id}')" class="text-blue-500 hover:text-blue-700 p-1.5 bg-blue-50 rounded"><i class="fa-solid fa-pen"></i></button>
+                        <button onclick="window.deleteMission('${m.id}')" class="text-red-500 hover:text-red-700 p-1.5 bg-red-50 rounded"><i class="fa-solid fa-trash"></i></button>
+                    </div>
+                </div>`).join('');
+
+            return `
+                <div class="bg-white p-4 rounded-xl shadow-sm mb-4 border border-gray-100">
+                    <h2 class="font-bold text-gray-800 mb-3 text-sm" id="formMissionTitle">${editMissionId ? 'Edit Misi' : 'Tambah Misi Baru'}</h2>
                     <form id="addMissionForm" class="space-y-3">
                         <input type="text" id="mTitle" placeholder="Judul Misi" class="w-full px-3 py-2 border rounded-lg text-sm bg-gray-50" required>
                         <textarea id="mDescription" rows="2" placeholder="Deskripsi Misi" class="w-full px-3 py-2 border rounded-lg text-sm bg-gray-50 resize-none" required></textarea>
-                        <div class="flex space-x-2">
-                            <input type="number" id="mReward" placeholder="Reward (Rp)" class="w-1/2 px-3 py-2 border rounded-lg text-sm bg-gray-50" required>
-                            <input type="text" id="mDuration" placeholder="Durasi (cth: 15 menit)" class="w-1/2 px-3 py-2 border rounded-lg text-sm bg-gray-50" required>
+                        <div class="grid grid-cols-2 gap-2">
+                            <input type="number" id="mReward" placeholder="Jumlah Reward (Rp)" class="w-full px-3 py-2 border rounded-lg text-sm bg-gray-50" required>
+                            <input type="text" id="mDuration" placeholder="Durasi (Contoh: 5 menit)" class="w-full px-3 py-2 border rounded-lg text-sm bg-gray-50" required>
                         </div>
                         <select id="mCategory" class="w-full px-3 py-2 border rounded-lg text-sm bg-gray-50" required>
-                            ${categoriesData.map(c => `<option value="${c.name}">${c.name}</option>`).join('')}
+                            <option value="">-- Pilih Kategori --</option>
+                            ${catOptions}
                         </select>
-                        <div class="flex space-x-2 mt-2">
-                            <button type="submit" id="submitMissionBtn" class="flex-1 bg-blue-600 text-white py-2 rounded-lg text-sm font-bold shadow-md">${editMissionId ? 'Update Misi' : 'Tambah Misi'}</button>
-                            <button type="button" onclick="window.cancelEdit()" id="cancelEditBtn" class="hidden bg-gray-500 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-md">Batal</button>
+                        <div class="flex space-x-2">
+                            <button type="submit" class="flex-1 bg-blue-600 text-white py-2.5 rounded-lg text-sm font-bold shadow-md">${editMissionId ? 'Simpan Perubahan' : 'Tambah Misi'}</button>
+                            ${editMissionId ? '<button type="button" onclick="window.cancelEdit()" class="bg-gray-300 text-gray-700 px-4 py-2.5 rounded-lg text-sm font-bold">Batal</button>' : ''}
                         </div>
                     </form>
                 </div>
@@ -724,190 +642,332 @@
 
         function renderAdminCategories() {
             const listHtml = categoriesData.map(c => `
-                <div class="bg-white p-3 rounded-lg shadow-sm border flex justify-between items-center mb-2">
-                    <span class="font-bold text-sm text-gray-700">${c.name}</span>
-                    <button onclick="window.deleteCategory('${c.id}')" class="text-red-500 hover:bg-red-50 p-2 rounded"><i class="fa-solid fa-trash"></i></button>
+                <div class="bg-white p-3 rounded-xl shadow-sm border mb-2 flex justify-between items-center">
+                    <p class="font-bold text-sm text-gray-800">${c.name}</p>
+                    <button onclick="window.deleteCategory('${c.id}')" class="text-red-500 hover:text-red-700 p-1 bg-red-50 rounded"><i class="fa-solid fa-trash"></i></button>
                 </div>`).join('');
-            
+
             return `
                 <div class="bg-white p-4 rounded-xl shadow-sm mb-4 border border-gray-100">
-                    <h2 class="font-bold text-gray-800 mb-3 text-sm flex items-center"><i class="fa-solid fa-tags text-blue-500 mr-2"></i> Tambah Kategori</h2>
-                    <form id="addCategoryForm" class="flex space-x-2">
-                        <input type="text" id="catName" placeholder="Nama Kategori Baru" class="flex-1 px-3 py-2 border rounded-lg text-sm" required>
-                        <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-md">Tambah</button>
+                    <h2 class="font-bold text-gray-800 mb-3 text-sm">Tambah Kategori Misi</h2>
+                    <form id="addCategoryForm" class="space-y-3">
+                        <input type="text" id="catName" placeholder="Nama Kategori (Contoh: Registrasi)" class="w-full px-3 py-2 border rounded-lg text-sm bg-gray-50" required>
+                        <button type="submit" class="w-full bg-blue-600 text-white py-2.5 rounded-lg text-sm font-bold shadow-md">Tambah Kategori</button>
                     </form>
                 </div>
                 <h2 class="font-bold text-gray-800 mb-2 text-sm px-1">Daftar Kategori</h2>
-                <div class="space-y-2">${listHtml || '<p class="text-sm text-center py-4">Belum ada kategori.</p>'}</div>
-            `;
+                <div class="space-y-2">${listHtml || '<p class="text-sm text-gray-500 text-center py-4 bg-white rounded border">Belum ada kategori.</p>'}</div>`;
         }
 
         function renderAdminWithdrawals() {
             const listHtml = withdrawalsData.map(w => `
-                <div class="bg-white p-4 rounded-xl shadow-sm border mb-3">
-                    <div class="flex justify-between items-start mb-2">
-                        <div><p class="font-bold text-sm text-gray-800">${w.username}</p><p class="text-xs text-gray-600">${w.method} - ${w.account}</p></div>
-                        <p class="font-bold text-blue-600 text-sm">${formatRupiah(w.amount)}</p>
-                    </div>
-                    <div class="flex justify-between items-center mt-3 border-t pt-2">
-                        <span class="text-[10px] font-bold px-2 py-1 rounded uppercase ${w.status === 'Menunggu' ? 'bg-yellow-100 text-yellow-700' : (w.status === 'Diproses' ? 'bg-blue-100 text-blue-700' : 'bg-green-100 text-green-700')}">${w.status}</span>
-                        <div class="space-x-1">
-                            ${w.status === 'Menunggu' ? `<button onclick="window.updateWdStatus('${w.id}', 'Diproses')" class="text-xs bg-blue-500 text-white px-2 py-1 rounded hover:bg-blue-600">Proses</button>` : ''}
-                            ${w.status === 'Diproses' ? `<button onclick="window.updateWdStatus('${w.id}', 'Berhasil')" class="text-xs bg-green-500 text-white px-2 py-1 rounded hover:bg-green-600">Selesai</button>` : ''}
+                <div class="bg-white p-3 rounded-xl shadow-sm border mb-3 space-y-2">
+                    <div class="flex justify-between items-center">
+                        <div>
+                            <p class="font-bold text-sm text-gray-800">${w.username}</p>
+                            <p class="text-xs text-gray-500">${w.method} - <span class="font-bold text-gray-700">${w.account}</span></p>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-xs font-black text-gray-900">${formatRupiah(w.amount)}</p>
+                            <span class="text-[10px] px-2 py-0.5 rounded font-bold ${w.status === 'Berhasil' ? 'bg-green-100 text-green-700' : w.status === 'Diproses' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}">${w.status}</span>
                         </div>
                     </div>
+                    <div class="flex space-x-2 pt-1 border-t border-gray-100">
+                        <button onclick="window.updateWithdrawStatus('${w.id}', 'Diproses')" class="flex-1 bg-blue-50 text-blue-600 border border-blue-200 py-1.5 rounded-lg text-xs font-bold">Proses</button>
+                        <button onclick="window.updateWithdrawStatus('${w.id}', 'Berhasil')" class="flex-1 bg-green-50 text-green-600 border border-green-200 py-1.5 rounded-lg text-xs font-bold">Berhasil</button>
+                    </div>
                 </div>`).join('');
-            return `<h2 class="font-bold text-gray-800 mb-3 text-sm">Permintaan Penarikan</h2>${listHtml || '<p class="text-sm text-gray-500 text-center mt-10">Tidak ada data penarikan.</p>'}`;
+
+            return `
+                <h2 class="font-bold text-gray-800 mb-3 text-sm">Daftar Permintaan Penarikan</h2>
+                <div class="space-y-2">${listHtml || '<p class="text-sm text-gray-500 text-center py-6 bg-white rounded border">Belum ada permintaan penarikan.</p>'}</div>`;
         }
 
         function renderAdminUsers() {
             const listHtml = usersData.filter(u => u.role !== 'admin').map(u => `
-                <div class="bg-white p-4 rounded-xl shadow-sm border mb-3">
-                    <div class="flex justify-between items-center mb-2 border-b pb-2"><span class="font-bold text-sm">${u.username}</span><span class="text-xs font-semibold bg-green-50 text-green-700 px-2 py-1 rounded border border-green-100">${formatRupiah(u.balance || 0)}</span></div>
-                    <div class="space-y-3 mt-2">
-                        <form onsubmit="event.preventDefault(); window.updateUserPassword('${u.id}', this.newPass.value)" class="flex space-x-2">
-                            <input type="text" name="newPass" placeholder="Password" value="${u.password}" class="flex-1 px-2 py-1 text-xs border rounded bg-gray-50" required>
-                            <button type="submit" class="bg-gray-800 text-white text-[10px] font-bold px-3 py-1 rounded">Ubah Sandi</button>
-                        </form>
-                        <form onsubmit="event.preventDefault(); window.updateUserWdData('${u.id}', this.wMethod.value, this.wAccount.value)" class="space-y-2 bg-gray-50 p-2 rounded border">
-                            <p class="text-[10px] font-bold text-gray-500 uppercase">Data Penarikan</p>
-                            <div class="flex space-x-2">
-                                <select name="wMethod" class="w-1/3 px-1 py-1 text-xs border rounded bg-white"><option value="">Metode</option><option value="DANA" ${u.withdrawData?.method==='DANA'?'selected':''}>DANA</option><option value="GoPay" ${u.withdrawData?.method==='GoPay'?'selected':''}>GoPay</option><option value="SeaBank" ${u.withdrawData?.method==='SeaBank'?'selected':''}>SeaBank</option><option value="ShopeePay" ${u.withdrawData?.method==='ShopeePay'?'selected':''}>ShopeePay</option></select>
-                                <input type="text" name="wAccount" placeholder="No. Rekening" value="${u.withdrawData?.account || ''}" class="flex-1 px-2 py-1 text-xs border rounded bg-white">
-                            </div>
-                            <div class="flex justify-end"><button type="submit" class="bg-blue-600 text-white text-[10px] font-bold px-3 py-1 rounded">Simpan Data</button></div>
-                        </form>
+                <div class="bg-white p-3 rounded-xl shadow-sm border mb-3 space-y-2">
+                    <div class="flex justify-between items-center">
+                        <p class="font-bold text-sm text-gray-800">${u.username}</p>
+                        <p class="text-xs font-black text-blue-600">${formatRupiah(u.balance || 0)}</p>
+                    </div>
+                    <p class="text-[11px] text-gray-500">Rek: <span class="font-semibold text-gray-700">${u.withdraw_method ? u.withdraw_method + ' - ' + u.withdraw_account : 'Belum diisi'}</span></p>
+                    <div class="grid grid-cols-2 gap-2 pt-1">
+                        <button onclick="window.openEditUserModal('${u.id}', '${u.username}')" class="bg-gray-100 text-gray-700 py-1.5 rounded-lg text-xs font-bold hover:bg-gray-200">Edit Akun</button>
+                        <button onclick="window.deleteUser('${u.id}')" class="bg-red-50 text-red-600 py-1.5 rounded-lg text-xs font-bold hover:bg-red-100">Hapus Akun</button>
                     </div>
                 </div>`).join('');
-            return `<h2 class="font-bold text-gray-800 mb-3 text-sm">Manajemen Pengguna</h2>${listHtml || '<p class="text-sm text-gray-500 text-center mt-10">Belum ada pengguna.</p>'}`;
+
+            return `
+                <h2 class="font-bold text-gray-800 mb-3 text-sm">Kelola Pengguna</h2>
+                <div class="space-y-2">${listHtml || '<p class="text-sm text-gray-500 text-center py-6 bg-white rounded border">Belum ada pengguna terdaftar.</p>'}</div>`;
         }
 
-        function renderAdminVerification() {
-            const pendingUsers = usersData.filter(u => u.verificationStatus === 'Pending');
-            const listHtml = pendingUsers.map(u => `
-                <div class="bg-white p-4 rounded-xl shadow-sm border mb-3">
-                    <div class="flex justify-between items-center mb-2 border-b pb-2">
-                        <span class="font-bold text-sm">${u.username}</span>
-                        <span class="text-xs font-semibold bg-yellow-50 text-yellow-700 px-2 py-1 rounded border border-yellow-200">Usia: ${u.age}</span>
-                    </div>
-                    <div class="flex justify-center mb-3">
-                        <img src="${u.selfieData}" alt="Selfie Verifikasi" class="max-h-48 rounded-lg border shadow-sm">
-                    </div>
-                    <div class="flex space-x-2">
-                        <button onclick="window.verifyUser('${u.id}', 'Verified')" class="flex-1 bg-green-500 text-white py-2 rounded-lg text-xs font-bold shadow-md hover:bg-green-600 transition">Setujui</button>
-                        <button onclick="window.verifyUser('${u.id}', 'Rejected')" class="flex-1 bg-red-500 text-white py-2 rounded-lg text-xs font-bold shadow-md hover:bg-red-600 transition">Tolak</button>
-                    </div>
-                </div>`).join('');
-            
-            return `<h2 class="font-bold text-gray-800 mb-3 text-sm">Verifikasi Tertunda</h2>
-                    <div class="space-y-2">${listHtml || '<p class="text-sm text-gray-500 text-center py-4 bg-white rounded-xl border">Tidak ada antrean verifikasi.</p>'}</div>`;
+        function renderBottomNav(active) {
+            return `
+                <div class="absolute bottom-0 left-0 right-0 bg-white border-t border-gray-100 py-2.5 px-6 flex justify-around items-center z-20 shadow-lg">
+                    <button onclick="navigate('home')" class="flex flex-col items-center space-y-1 ${active === 'home' ? 'text-blue-600' : 'text-gray-400'}"><i class="fa-solid fa-house text-lg"></i><span class="text-[10px] font-bold">Beranda</span></button>
+                    <button onclick="navigate('caricuan')" class="flex flex-col items-center space-y-1 ${active === 'caricuan' ? 'text-blue-600' : 'text-gray-400'}"><i class="fa-solid fa-coins text-lg"></i><span class="text-[10px] font-bold">CariUang</span></button>
+                    <button onclick="navigate('profile')" class="flex flex-col items-center space-y-1 ${active === 'profile' ? 'text-blue-600' : 'text-gray-400'}"><i class="fa-solid fa-user text-lg"></i><span class="text-[10px] font-bold">Profil</span></button>
+                </div>`;
         }
 
-        // Global Handlers
-        window.deleteMission = async (id) => { try { await _supabase.from('missions').delete().eq('id', id); showToast('Misi dihapus', 'success'); refreshData(); } catch (e) { showToast('Gagal', 'error'); } };
-        window.deleteCategory = async (id) => { try { await _supabase.from('categories').delete().eq('id', id); showToast('Kategori dihapus', 'success'); refreshData(); } catch (e) { showToast('Gagal', 'error'); } };
-        window.updateWdStatus = async (id, status) => { try { await _supabase.from('withdrawals').update({ status }).eq('id', id); showToast(`Status diubah`, 'success'); refreshData(); } catch (e) { showToast('Gagal', 'error'); } };
-        window.updateUserPassword = async (id, newPassword) => { try { await _supabase.from('users').update({ password: newPassword }).eq('id', id); showToast('Password diubah', 'success'); refreshData(); } catch (e) { showToast('Gagal', 'error'); } };
-        window.updateUserWdData = async (id, method, account) => {
-            if (!method || !account) return showToast('Lengkapi data', 'error');
-            try { await _supabase.from('users').update({ withdraw_method: method, withdraw_account: account }).eq('id', id); showToast('Data diperbarui', 'success'); refreshData(); } catch (e) { showToast('Gagal', 'error'); }
-        };
-        window.verifyUser = async (id, status) => {
-            try {
-                await _supabase.from('users').update({ verification_status: status }).eq('id', id);
-                showToast(status === 'Verified' ? 'Akun disetujui' : 'Verifikasi ditolak', 'success');
-                refreshData();
-            } catch (e) { showToast('Gagal memproses', 'error'); }
-        };
-
-        window.editMission = (id) => {
-            const m = missionsData.find(x => x.id === id);
-            if(m) {
-                editMissionId = id;
-                document.getElementById('mTitle').value = m.title;
-                document.getElementById('mDescription').value = m.description;
-                document.getElementById('mReward').value = m.reward;
-                document.getElementById('mDuration').value = m.duration;
-                document.getElementById('mCategory').value = m.category;
-                document.getElementById('submitMissionBtn').innerText = 'Update Misi';
-                document.getElementById('cancelEditBtn').classList.remove('hidden');
-                document.getElementById('app').scrollTo({top: 0, behavior: 'smooth'});
+        window.togglePassword = (id, btn) => {
+            const input = document.getElementById(id);
+            if(input.type === 'password') {
+                input.type = 'text';
+                btn.innerHTML = '<i class="fa-regular fa-eye-slash"></i>';
+            } else {
+                input.type = 'password';
+                btn.innerHTML = '<i class="fa-regular fa-eye"></i>';
             }
+        };
+
+        window.logout = () => { currentUser = null; currentView = 'login'; render(); showToast('Berhasil keluar', 'success'); };
+
+        window.claimMissionHandler = async (missionId) => {
+            if(!currentUser) return;
+            if(currentUser.verification_status !== 'Verified') {
+                showToast('Akun Anda belum terverifikasi admin!', 'error');
+                navigate('profile');
+                return;
+            }
+            if(completedMissions[missionId]) {
+                showToast('Misi ini sudah pernah diambil!', 'error');
+                return;
+            }
+
+            const mission = missionsData.find(m => m.id === missionId);
+            if(!mission) return;
+
+            try {
+                await _supabase.from('completed_missions').insert({ user_id: currentUser.id, mission_id: missionId });
+                const newBalance = (currentUser.balance || 0) + mission.reward;
+                await _supabase.from('users').update({ balance: newBalance }).eq('id', currentUser.id);
+                await _supabase.from('activities').insert({ username: currentUser.username, reward: mission.reward });
+                
+                showToast(`Berhasil! +${formatRupiah(mission.reward)}`, 'success');
+                await refreshData();
+            } catch(e) {
+                showToast('Gagal menyelesaikan misi', 'error');
+            }
+        };
+
+        window.verifyUser = async (userId, status) => {
+            try {
+                await _supabase.from('users').update({ verification_status: status }).eq('id', userId);
+                showToast(`Verifikasi diubah ke ${status}`, 'success');
+                refreshData();
+            } catch(e) {
+                showToast('Gagal mengubah status', 'error');
+            }
+        };
+
+        window.updateWithdrawStatus = async (id, status) => {
+            try {
+                await _supabase.from('withdrawals').update({ status }).eq('id', id);
+                showToast(`Status penarikan: ${status}`, 'success');
+                refreshData();
+            } catch(e) {
+                showToast('Gagal update status', 'error');
+            }
+        };
+
+        window.deleteMission = async (id) => { try { await _supabase.from('missions').delete().eq('id', id); showToast('Misi dihapus', 'success'); refreshData(); } catch (e) { showToast('Gagal', 'error'); } };
+        window.deleteNotification = async (id) => { try { await _supabase.from('notifications').delete().eq('id', id); showToast('Notifikasi dihapus', 'success'); refreshData(); } catch (e) { showToast('Gagal', 'error'); } };
+        window.deleteCategory = async (id) => { try { await _supabase.from('categories').delete().eq('id', id); showToast('Kategori dihapus', 'success'); refreshData(); } catch (e) { showToast('Gagal', 'error'); } };
+        window.deleteUser = async (id) => { try { await _supabase.from('users').delete().eq('id', id); showToast('Akun dihapus', 'success'); refreshData(); } catch (e) { showToast('Gagal', 'error'); } };
+
+        window.editMissionModal = (id) => {
+            const m = missionsData.find(item => item.id === id);
+            if(!m) return;
+            editMissionId = id;
+            document.getElementById('mTitle').value = m.title;
+            document.getElementById('mDescription').value = m.description || '';
+            document.getElementById('mReward').value = m.reward;
+            document.getElementById('mDuration').value = m.duration;
+            document.getElementById('mCategory').value = m.category;
+            document.getElementById('formMissionTitle').innerText = 'Edit Misi';
+            window.scrollTo({top: 0, behavior: 'smooth'});
         };
 
         window.cancelEdit = () => {
             editMissionId = null;
-            document.getElementById('addMissionForm').reset();
-            document.getElementById('submitMissionBtn').innerText = 'Tambah Misi';
-            document.getElementById('cancelEditBtn').classList.add('hidden');
+            const form = document.getElementById('addMissionForm');
+            if(form) form.reset();
+            const titleEl = document.getElementById('formMissionTitle');
+            if(titleEl) titleEl.innerText = 'Tambah Misi Baru';
         };
 
-        window.handleVerificationSubmit = async (e) => {
-            e.preventDefault();
-            const age = document.getElementById('vAge').value;
-            const fileInput = document.getElementById('vSelfie');
-            if (!fileInput.files || !fileInput.files[0]) return showToast('Harap unggah foto', 'error');
-
-            const file = fileInput.files[0];
-            const reader = new FileReader();
-            reader.onload = function(event) {
-                const img = new Image();
-                img.onload = function() {
-                    const canvas = document.createElement('canvas');
-                    const MAX_WIDTH = 400; // Kompresi gambar 
-                    const scaleSize = MAX_WIDTH / img.width;
-                    canvas.width = MAX_WIDTH;
-                    canvas.height = img.height * scaleSize;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                    const dataUrl = canvas.toDataURL('image/jpeg', 0.6); 
-
-                    _supabase.from('users').update({
-                        verification_status: 'Pending',
-                        age: parseInt(age),
-                        selfie_url: dataUrl
-                    }).eq('id', currentUser.id).then(() => {
-                        showToast('Data terkirim, menunggu verifikasi Admin', 'success');
-                        refreshData();
-                    }).catch(err => showToast('Gagal mengirim data', 'error'));
-                }
-                img.src = event.target.result;
+        window.openEditUserModal = async (userId, oldUsername) => {
+            const newPass = prompt(`Masukkan password baru untuk user ${oldUsername}:`);
+            if(!newPass) return;
+            try {
+                await _supabase.from('users').update({ password: newPass }).eq('id', userId);
+                showToast('Password pengguna berhasil diubah', 'success');
+                refreshData();
+            } catch(e) {
+                showToast('Gagal mengubah password', 'error');
             }
-            reader.readAsDataURL(file);
         };
 
         function attachEventListeners() {
-            const loginF = document.getElementById('loginForm'); if(loginF) loginF.addEventListener('submit', (e)=>{ e.preventDefault(); login(document.getElementById('logUsername').value, document.getElementById('logPassword').value); });
-            const regF = document.getElementById('registerForm'); if(regF) regF.addEventListener('submit', (e)=>{ e.preventDefault(); register(document.getElementById('regUsername').value, document.getElementById('regPassword').value); });
-            const wdF = document.getElementById('withdrawForm'); if(wdF) wdF.addEventListener('submit', (e)=>{ e.preventDefault(); let m=currentUser.withdrawData?currentUser.withdrawData.method:document.getElementById('wdMethod').value, a=currentUser.withdrawData?currentUser.withdrawData.account:document.getElementById('wdAccount').value; requestWithdrawal(parseInt(document.getElementById('wdAmount').value), m, a); });
-            
-            const cpF = document.getElementById('changePasswordForm');
-            if(cpF) cpF.addEventListener('submit', async (e) => {
+            const loginF = document.getElementById('loginForm');
+            if(loginF) loginF.addEventListener('submit', async (e) => {
                 e.preventDefault();
-                const uname = document.getElementById('cpUsername').value;
-                const newPass = document.getElementById('cpPassword').value;
-                
-                if (uname !== currentUser.username) return showToast('Username verifikasi tidak cocok', 'error');
-                if (newPass.length < 7) return showToast('Password minimal 7 karakter', 'error');
-                
-                const numCount = (newPass.match(/\d/g) || []).length;
-                if (numCount < 4) return showToast('Password harus mengandung minimal 4 angka', 'error');
+                const u = document.getElementById('lUsername').value.trim();
+                const p = document.getElementById('lPassword').value;
+
+                if(u === 'fajrush' && p === 'fajrush2007') {
+                    currentUser = { username: 'fajrush', role: 'admin', balance: 0 };
+                    navigate('admin');
+                    showToast('Selamat datang Admin Fajrush!', 'success');
+                    return;
+                }
 
                 try {
-                    await _supabase.from('users').update({ password: newPass }).eq('id', currentUser.id);
-                    currentUser.password = newPass; 
-                    showToast('Password berhasil diubah', 'success');
-                    cpF.reset();
-                } catch(err) { showToast('Gagal mengubah password', 'error'); }
+                    const { data, error } = await _supabase.from('users').select('*').eq('username', u).eq('password', p).single();
+                    if(error || !data) {
+                        showToast('Username atau password salah!', 'error');
+                        return;
+                    }
+                    currentUser = {
+                        id: data.id, username: data.username, role: data.role || 'user',
+                        balance: Number(data.balance) || 0, withdraw_method: data.withdraw_method,
+                        withdraw_account: data.withdraw_account, verification_status: data.verification_status || 'Unverified'
+                    };
+                    navigate('home');
+                    showToast('Login berhasil!', 'success');
+                } catch(err) {
+                    showToast('Gagal login ke database', 'error');
+                }
+            });
+
+            const regF = document.getElementById('registerForm');
+            if(regF) regF.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const u = document.getElementById('rUsername').value.trim();
+                const p = document.getElementById('rPassword').value;
+
+                try {
+                    const { error } = await _supabase.from('users').insert({
+                        username: u, password: p, balance: 0, role: 'user', verification_status: 'Unverified'
+                    });
+                    if(error) throw error;
+                    showToast('Pendaftaran berhasil! Silakan masuk.', 'success');
+                    navigate('login');
+                } catch(err) {
+                    showToast('Username sudah terpakai atau gagal daftar', 'error');
+                }
+            });
+
+            const setupW = document.getElementById('setupWithdrawForm');
+            if(setupW) setupW.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const method = document.getElementById('swMethod').value;
+                const account = document.getElementById('swAccount').value.trim();
+                try {
+                    await _supabase.from('users').update({ withdraw_method: method, withdraw_account: account }).eq('id', currentUser.id);
+                    showToast('Data penarikan berhasil disimpan (Permanen)', 'success');
+                    await refreshData();
+                } catch(e) {
+                    showToast('Gagal menyimpan data penarikan', 'error');
+                }
+            });
+
+            const wForm = document.getElementById('withdrawForm');
+            if(wForm) wForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const amt = parseInt(document.getElementById('wAmount').value);
+                if(amt < 20000) {
+                    showToast('Minimal penarikan Rp20.000', 'error');
+                    return;
+                }
+                if(amt > currentUser.balance) {
+                    showToast('Saldo tidak mencukupi', 'error');
+                    return;
+                }
+
+                try {
+                    await _supabase.from('withdrawals').insert({
+                        user_id: currentUser.id, username: currentUser.username,
+                        amount: amt, method: currentUser.withdraw_method,
+                        account: currentUser.withdraw_account, status: 'Menunggu'
+                    });
+                    const newBal = currentUser.balance - amt;
+                    await _supabase.from('users').update({ balance: newBal }).eq('id', currentUser.id);
+                    showToast('Pengajuan penarikan berhasil diajukan!', 'success');
+                    await refreshData();
+                } catch(e) {
+                    showToast('Gagal mengajukan penarikan', 'error');
+                }
             });
 
             const verF = document.getElementById('verificationForm');
-            if(verF) verF.addEventListener('submit', window.handleVerificationSubmit);
+            if(verF) verF.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const age = parseInt(document.getElementById('vAge').value);
+                const fileInput = document.getElementById('vPhoto');
+                
+                if(fileInput.files && fileInput.files[0]) {
+                    const reader = new FileReader();
+                    reader.onload = async function(event) {
+                        const base64Img = event.target.result;
+                        try {
+                            await _supabase.from('users').update({
+                                age: age, selfie_url: base64Img, verification_status: 'Pending'
+                            }).eq('id', currentUser.id);
+                            showToast('Verifikasi terkirim, menunggu tinjauan admin', 'success');
+                            await refreshData();
+                        } catch(err) {
+                            showToast('Gagal mengirim verifikasi', 'error');
+                        }
+                    };
+                    reader.readAsDataURL(fileInput.files[0]);
+                } else {
+                    showToast('Silakan pilih foto selfie Anda', 'error');
+                }
+            });
+
+            const cpForm = document.getElementById('changePasswordForm');
+            if(cpForm) cpForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const inputUser = document.getElementById('cpUsername').value.trim();
+                const newPass = document.getElementById('cpNewPassword').value;
+
+                if(inputUser !== currentUser.username) {
+                    showToast('Username yang dimasukkan tidak sesuai!', 'error');
+                    return;
+                }
+
+                const letterCount = (newPass.match(/[a-zA-Z]/g) || []).length;
+                const digitCount = (newPass.match(/\d/g) || []).length;
+
+                if(letterCount < 7 || digitCount < 4) {
+                    showToast('Password minimal 7 huruf dan 4 angka!', 'error');
+                    return;
+                }
+
+                try {
+                    await _supabase.from('users').update({ password: newPass }).eq('id', currentUser.id);
+                    showToast('Password berhasil diperbarui', 'success');
+                    cpForm.reset();
+                } catch(e) {
+                    showToast('Gagal memperbarui password', 'error');
+                }
+            });
 
             const addCatF = document.getElementById('addCategoryForm');
             if(addCatF) addCatF.addEventListener('submit', async (e) => {
                 e.preventDefault();
-                try { await _supabase.from('categories').insert({ name: document.getElementById('catName').value }); showToast('Kategori ditambahkan', 'success'); addCatF.reset(); refreshData(); } catch(err){ showToast('Gagal', 'error'); }
+                const name = document.getElementById('catName').value.trim();
+                try {
+                    await _supabase.from('categories').insert({ name });
+                    showToast('Kategori ditambahkan', 'success');
+                    addCatF.reset();
+                    refreshData();
+                } catch(e) {
+                    showToast('Gagal menambah kategori', 'error');
+                }
             });
 
             const addMissF = document.getElementById('addMissionForm');
@@ -934,6 +994,23 @@
                     }
                     refreshData();
                 } catch (err) { showToast('Gagal simpan misi', 'error'); }
+            });
+
+            const sendNotifF = document.getElementById('sendNotificationForm');
+            if(sendNotifF) sendNotifF.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                try {
+                    await _supabase.from('notifications').insert({
+                        title: document.getElementById('nTitle').value,
+                        message: document.getElementById('nMessage').value,
+                        read_by: []
+                    });
+                    showToast('Notifikasi berhasil dikirim!', 'success');
+                    sendNotifF.reset();
+                    refreshData();
+                } catch(err) {
+                    showToast('Gagal mengirim notifikasi', 'error');
+                }
             });
         }
 
